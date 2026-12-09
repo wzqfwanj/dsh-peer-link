@@ -52,6 +52,8 @@ try {
   if (sent.delivery === 'nack') process.exit(1);
 
   const deadline = Date.now() + waitMs;
+  const collectAll = process.env.PEER_ALL === '1';
+  let seen = 0;
   let cursor = 0;
   while (Date.now() < deadline) {
     const batch = await call(`/v1/recv?cursor=${cursor}&timeout=10`);
@@ -59,10 +61,17 @@ try {
       console.log(`recv  ${message.id}  from=${message.from}  thread=${message.thread}  hop=${message.hop}`);
       console.log(`      ${message.text.replace(/\s+/g, ' ').slice(0, 400)}`);
       await call('/v1/ack', { method: 'POST', body: JSON.stringify({ ids: [message.id], status: 'injected' }) });
-      console.log('done  reply received');
-      process.exit(0);
+      seen += 1;
+      if (!collectAll) {
+        console.log('done  reply received');
+        process.exit(0);
+      }
     }
     cursor = batch.cursor ?? cursor;
+  }
+  if (collectAll && seen > 0) {
+    console.log(`done  ${seen} message(s) received`);
+    process.exit(0);
   }
   console.log(`done  no reply within ${waitMs} ms (message was ${sent.delivery}; check the peer's session)`);
   process.exit(1);

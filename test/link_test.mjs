@@ -30,7 +30,7 @@ const dirs = [];
 
 /** Start a hub with the tokens these tests use and return its base URL. */
 async function startHub(port = 0) {
-  const proc = spawn(PYTHON, [HUB, '--peer', 'home-pc=token-home', '--peer', 'laptop=token-laptop', '--port', String(port), '--ack-wait', '5'], {
+  const proc = spawn(PYTHON, [HUB, '--peer', 'home-pc=token-home', '--peer', 'laptop=token-laptop', '--peer', 'platform=token-platform', '--port', String(port), '--ack-wait', '5'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const actualPort = await new Promise((resolve, reject) => {
@@ -542,6 +542,46 @@ const tests = [
         assert.equal(receipt.accepted, true);
         assert.equal(receipt.sessionId, 'some-other-session');
         assert.equal(b.prompts[b.prompts.length - 1].request.sessionId, 'some-other-session');
+      } finally {
+        a.stop();
+        b.stop();
+        await hub.stop();
+      }
+    },
+  },
+  {
+    label: 'all peers share one conversation Session, so three parties can answer',
+    async fn() {
+      const hub = await startHub();
+      const a = mockCtx();
+      const b = mockCtx({ autoCreate: true, workspace: true });
+      try {
+        apply(a.ctx, linkConfig(hub.url, 'home-pc', 'token-home', 'laptop', 'session-on-home-pc'));
+        apply(b.ctx, linkConfig(hub.url, 'laptop', 'token-laptop', 'home-pc', '', {
+          peers: { 'home-pc': {}, platform: {} },
+        }));
+        await waitFor('B to connect', async () => (await b.tools.get('peer_status').execute({}, {})).connected);
+
+        // First sender: the DSH at home-pc.
+        const first = await a.tools.get('peer_send').execute({ to: 'laptop', text: 'home-pc 在吗' }, {});
+        assert.equal(first.delivery, 'delivered', JSON.stringify(first));
+        await waitFor('B to inject the first peer', () => b.prompts.length === 1);
+
+        // Second sender: the platform agent, through the same hub.
+        const sent = await fetch(`${hub.url}/v1/send`, {
+          method: 'POST',
+          headers: { authorization: 'Bearer token-platform', 'content-type': 'application/json' },
+          body: JSON.stringify({ id: 'platform-test-01', from: 'platform', to: 'laptop', thread: 't1', hop: 1, text: '平台也在' }),
+        }).then((response) => response.json());
+        assert.equal(sent.delivery, 'delivered', JSON.stringify(sent));
+
+        await waitFor('B to inject the platform message', () => b.prompts.length === 2);
+        assert.equal(b.created.length, 1, 'both peers must share one Session');
+        assert.equal(b.prompts[0].request.sessionId, b.prompts[1].request.sessionId);
+
+        const listed = await b.tools.get('peer_list').execute({}, {});
+        assert.equal(listed.peers.length, 2);
+        assert.equal(listed.peers[0].sessionId, listed.peers[1].sessionId, 'peer_list reports the shared Session');
       } finally {
         a.stop();
         b.stop();

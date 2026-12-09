@@ -22,6 +22,9 @@
 #     enabled: true                   # create the "对等通信" Workspace on install
 #     title: 对等通信
 #     # dir: 'C:\path\to\workspace'
+#   conversation:
+#     shared: true                    # one Session for every peer (three-way chat)
+#                                     # false = one Session per peer
 - insert:
     - id: peer-link
       name: '@local/dsh-peer-link'
