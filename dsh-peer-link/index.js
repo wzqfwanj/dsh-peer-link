@@ -27,9 +27,15 @@ import { join } from 'node:path';
 export const name = 'peer-link';
 export const inject = ['tools', 'systemPrompt'];
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const seenLimit = 500;
 const threadLimit = 100;
+/**
+ * Tools a peer Session may call. Everything else — shell, files, web, editing —
+ * is execution surface, and a peer Session deliberately has none: it can only
+ * exchange messages with remote peers and hand work to a local Session.
+ */
+const PEER_TOOLS = Object.freeze(['peer_send', 'peer_list', 'peer_status', 'local_send']);
 
 /**
  * Resolve the row's config into the link's internal shape, reporting problems
@@ -71,6 +77,7 @@ function normalize(raw) {
 
   const limits = config.limits && typeof config.limits === 'object' ? config.limits : {};
   const behavior = config.behavior && typeof config.behavior === 'object' ? config.behavior : {};
+  const workspace = config.workspace && typeof config.workspace === 'object' ? config.workspace : {};
   const pollTimeoutMs = clampNumber(config.pollTimeoutMs, 1000, 120000, 25000);
 
   const cfg = {
@@ -92,6 +99,15 @@ function normalize(raw) {
     behavior: {
       sendMeta: behavior.sendMeta === true,
       section: behavior.section !== false,
+    },
+    workspace: {
+      // On by default: installing the link gives the peer channel a visible
+      // home in the sidebar instead of hiding its Sessions among the rest.
+      enabled: workspace.enabled !== false,
+      title: typeof workspace.title === 'string' && workspace.title.trim() ? workspace.title.trim() : '对等通信',
+      dir: typeof workspace.dir === 'string' && workspace.dir.trim()
+        ? workspace.dir.trim()
+        : join(stateDir, 'workspace'),
     },
   };
   return { ok: problems.length === 0, problems, cfg };
@@ -174,6 +190,7 @@ function createLink(ctx, cfg) {
   let saveTimer = null;
   // Restored so a reply after a restart still continues the last inbound thread.
   let lastInbound = state.lastInbound ?? null;
+  let workspaceId = state.workspaceId || '';
   const abort = new AbortController();
   const seen = new Set(state.seen);
 
@@ -209,6 +226,7 @@ function createLink(ctx, cfg) {
         seen: state.seen.slice(-seenLimit),
         threads: state.threads,
         sessions: state.sessions,
+        workspaceId: state.workspaceId,
         lastInbound,
         updatedAt: Date.now(),
       });
@@ -337,7 +355,11 @@ function createLink(ctx, cfg) {
         return;
       }
       try {
-        const created = await controller.create(peer.cwd ? { cwd: peer.cwd } : {});
+        workspaceId = await ensureWorkspace();
+        const created = await controller.create({
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(peer.cwd ? { cwd: peer.cwd } : {}),
+        });
         sessionId = typeof created?.sessionId === 'string' ? created.sessionId : '';
         if (!sessionId) throw new Error('sessionController.create returned no sessionId');
         state.sessions[message.from] = sessionId;
@@ -353,6 +375,17 @@ function createLink(ctx, cfg) {
 
     const text = frame(message);
     const zone = timeZone();
+    // Restrict before the first model step. The `agent/created` listener covers
+    // agents created elsewhere, but this Session is resumed right here, so wait
+    // for its agent and tighten it synchronously before the prompt is admitted.
+    if (typeof controller.resolveAgent === 'function') {
+      try {
+        const resolved = await controller.resolveAgent(sessionId);
+        if (resolved?.agent) await restrictPeerAgent(resolved.agent);
+      } catch (failure) {
+        logLine('resolve-failed', { session: sessionId, error: String(failure?.message ?? failure).slice(0, 200) });
+      }
+    }
     try {
       await controller.prompt(
         {
@@ -399,6 +432,101 @@ function createLink(ctx, cfg) {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Create the dedicated Workspace once, so peer Sessions have a visible home
+   * in the sidebar instead of appearing among the user's own work.
+   * @returns the Workspace id, or '' when disabled or unavailable.
+   */
+  async function ensureWorkspace() {
+    if (!cfg.workspace.enabled) return '';
+    if (state.workspaceId) return state.workspaceId;
+    const registry = ctx.get('workspaceRegistry');
+    if (!registry || typeof registry.create !== 'function') {
+      logLine('workspace-unavailable', { reason: 'workspaceRegistry missing' });
+      return '';
+    }
+    try {
+      mkdirSync(cfg.workspace.dir, { recursive: true });
+      const created = await registry.create(cfg.workspace.dir, cfg.workspace.title);
+      const id = typeof created?.id === 'string' ? created.id : '';
+      if (!id) throw new Error('workspaceRegistry.create returned no id');
+      state.workspaceId = id;
+      workspaceId = id;
+      saveState(true);
+      logLine('workspace-ready', { workspace: id, title: cfg.workspace.title, dir: cfg.workspace.dir });
+      return id;
+    } catch (failure) {
+      logLine('workspace-failed', { error: String(failure?.message ?? failure).slice(0, 300) });
+      return '';
+    }
+  }
+
+  /**
+   * A peer Session may only exchange messages: it has no execution surface.
+   * @param id - Session id candidate.
+   * @returns true when this Session is one of the link's peer channels.
+   */
+  function isPeerSession(id) {
+    if (!id) return false;
+    for (const peer of Object.values(cfg.peers)) {
+      if (peer.sessionId && peer.sessionId === id) return true;
+    }
+    for (const value of Object.values(state.sessions)) {
+      if (value === id) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Restrict one peer Session's tool set to messaging only. Runs on that
+   * agent's own context, so it never touches any other Session.
+   * @param agent - the live agent, from `agent/created`.
+   */
+  async function restrictPeerAgent(agent) {
+    if (!agent || !isPeerSession(agent.id)) return;
+    try {
+      agent.ctx.tools.restrict({ allow: PEER_TOOLS });
+      logLine('agent-restricted', { session: agent.id, tools: PEER_TOOLS });
+    } catch (failure) {
+      logLine('agent-restrict-failed', {
+        session: agent.id,
+        error: String(failure?.message ?? failure).slice(0, 300),
+      });
+    }
+  }
+
+  /**
+   * Inject one message into another local Session (the execution side).
+   * @param input - `{ sessionId, text }`.
+   * @returns acceptance receipt.
+   */
+  async function sendLocal(input) {
+    if (!cfg.enabled) throw new Error('peer-link is disabled (config.enabled: false)');
+    const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : '';
+    if (!sessionId) throw new Error('sessionId is required');
+    const text = typeof input?.text === 'string' ? input.text.trim() : '';
+    if (!text) throw new Error('text must be a non-empty string');
+    const bytes = Buffer.byteLength(text, 'utf8');
+    if (bytes > cfg.limits.maxBytes) throw new Error(`text is ${bytes} bytes; the limit is ${cfg.limits.maxBytes}`);
+    const controller = ctx.get('sessionController');
+    if (!controller || typeof controller.prompt !== 'function') {
+      throw new Error('sessionController is unavailable, so no local Session can be reached');
+    }
+    const zone = timeZone();
+    await controller.prompt(
+      {
+        requestId: `local-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`,
+        sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text }],
+        ...(zone ? { clientTimeZone: zone } : {}),
+      },
+      AbortSignal.timeout(cfg.requestTimeoutMs * 2),
+    );
+    logLine('local-sent', { session: sessionId, bytes });
+    return { sessionId, accepted: true };
   }
 
   /**
@@ -606,6 +734,14 @@ function createLink(ctx, cfg) {
       return;
     }
     logLine('start', { self: cfg.self, hubUrl: cfg.hubUrl, peers: Object.keys(cfg.peers), token: tokenSource });
+    // Give the peer channel a visible Workspace even before the first message.
+    if (cfg.workspace.enabled) ensureWorkspace().catch(() => {});
+    // Peer Sessions that are already live (resumed at boot) must be restricted
+    // too; agents created later are handled by the agent/created listener.
+    const agents = ctx.get('agents');
+    if (agents && typeof agents.list === 'function') {
+      for (const agent of agents.list()) restrictPeerAgent(agent).catch(() => {});
+    }
     pollLoop = runLoop();
     if (pollLoop && typeof pollLoop.catch === 'function') pollLoop.catch(() => {});
   }
@@ -621,7 +757,22 @@ function createLink(ctx, cfg) {
     logLine('stop', { self: cfg.self });
   }
 
-  return { send, listPeers, status, start, stop, logLine };
+  return {
+    send,
+    sendLocal,
+    listPeers,
+    status,
+    start,
+    stop,
+    logLine,
+    /**
+     * Handle the agent/created event: restrict peer Sessions to messaging.
+     * @param event - `{ agent, source, signal? }`.
+     */
+    onAgentCreated(event) {
+      restrictPeerAgent(event?.agent).catch(() => {});
+    },
+  };
 }
 
 /**
@@ -630,7 +781,7 @@ function createLink(ctx, cfg) {
  * @returns mutable state.
  */
 function loadState(path) {
-  const empty = { cursor: 0, hubInstance: '', seen: [], threads: Object.create(null), sessions: Object.create(null), lastInbound: null };
+  const empty = { cursor: 0, hubInstance: '', seen: [], threads: Object.create(null), sessions: Object.create(null), workspaceId: '', lastInbound: null };
   if (!existsSync(path)) return empty;
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8'));
@@ -640,6 +791,7 @@ function loadState(path) {
       seen: Array.isArray(parsed.seen) ? parsed.seen.filter((id) => typeof id === 'string').slice(-seenLimit) : [],
       threads: parsed.threads && typeof parsed.threads === 'object' ? Object.assign(Object.create(null), parsed.threads) : Object.create(null),
       sessions: parsed.sessions && typeof parsed.sessions === 'object' ? Object.assign(Object.create(null), parsed.sessions) : Object.create(null),
+      workspaceId: typeof parsed.workspaceId === 'string' ? parsed.workspaceId : '',
       lastInbound: parsed.lastInbound ?? null,
     };
   } catch {
@@ -806,6 +958,33 @@ function toolsFor(link, cfg) {
         return link.status();
       },
     },
+    {
+      name: 'local_send',
+      description:
+        'Hand a message to another Session on this machine (for example the Session you are working in) and return once that Session accepted it. Peer Sessions have no execution tools; use this to pass a remote request to a local Session that can act on it. Fire-and-forget: the reply, if any, appears in that Session, not here.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sessionId', 'text'],
+        properties: {
+          sessionId: { type: 'string', description: 'Target local Session id.' },
+          text: { type: 'string', description: `Message body, at most ${cfg.limits.maxBytes} UTF-8 bytes.` },
+        },
+      },
+      output: {
+        schema: objectSchema({
+          sessionId: { type: 'string', required: true },
+          accepted: { type: 'boolean', required: true },
+        }),
+        render: (_args, value) => [{
+          type: 'text',
+          text: `local_send → ${value.sessionId}: ${value.accepted ? 'accepted' : 'not accepted'}`,
+        }],
+      },
+      async execute(args) {
+        return link.sendLocal(args);
+      },
+    },
   ];
 }
 
@@ -818,6 +997,7 @@ const SECTION_TEXT = [
   '- Answer with the `peer_send` tool. Prose alone never reaches the other machine.',
   '- Answer only when the reply carries something the remote side needs: a result, a decision, a question. Never send a bare acknowledgement — two agents acknowledging each other burn a model turn per hop until the hop limit stops them.',
   '- Keep the same `thread` when replying; the tool defaults to the thread of the last inbound message from that peer.',
+  '- This Session has no execution tools by design: no shell, no file access, no web. To get work done, use `local_send` to hand the request to another Session on this machine and say that you forwarded it.',
   '- Stop when the work is done. Do not send a confirmation that it is done.',
 ];
 
@@ -864,6 +1044,9 @@ export function apply(ctx, raw) {
   for (const tool of toolsFor(link, cfg)) {
     ctx.effect(() => ctx.tools.register(tool));
   }
+  // Peer Sessions are restricted the moment their agent appears, whatever
+  // created them (resume, followup, or our own prompt injection).
+  ctx.effect(() => ctx.on('agent/created', (event) => link.onAgentCreated(event)));
   ctx.effect(() => {
     link.start();
     return () => link.stop();

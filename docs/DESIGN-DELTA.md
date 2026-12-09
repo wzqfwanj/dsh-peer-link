@@ -64,6 +64,17 @@
 
 **实现**：`peers.<id>.sessionId` 可省略（或显式 `autoCreate: true`）。首条入站消息到达时，插件调 `sessionController.create({ cwd? })` 建会话，把 id 写进 `state.json`，之后一直复用；`peer_list` 会显示这个 id。会话仍是一个正常会话，在 GUI 里可见、可审计，语义没有变，只是把"手工抄 UUID"换成"第一次自动建"。
 
+## 11. 新增：对端会话的工作区 + 无执行能力（覆盖原文"权限全开"）
+
+**原文**：通信会话沿用 `danger-full-access`，不加审批、不收窄工具面。
+
+**现在**：对端会话**没有执行能力**。安装时插件建一个工作区「对等通信」，对端消息自动建的会话都落在里面；这些会话的工具被限制为四个：
+`peer_send` / `peer_list` / `peer_status` / `local_send`——没有 shell、文件、网络工具。远端想让本机干活，只能通过 `local_send` 把请求转给本地会话，由本地会话（有执行能力）去处理。
+
+实现要点：`agent/created` 监听 + 注入前 `sessionController.resolveAgent()` 抢在第一步之前 `agent.ctx.tools.restrict({ allow })`；只影响对端会话，不碰任何用户自己的会话。工作区通过 `workspaceRegistry.create(path, title)` 建一次、id 存进 `state.json`，`sessionController.create({ workspaceId })` 把会话放进去。
+
+**为什么改**：原文的"权限全开"意味着对端一条消息就能让本机删文件、装东西；现在对端能做的上限是"发消息 + 转交给本地会话"，破坏面从"任意命令"降到"多一条待处理消息"。
+
 ---
 
 ## 与原文一致的判定

@@ -13,6 +13,13 @@ hold an HTTP long poll open.
   hub and waits briefly for the receiving side's ack.
 - `peer_list` shows the configured peers and their live state; `peer_status`
   shows this link's own connection, cursor, and last error.
+- `local_send` hands a request to another Session on this machine.
+
+**Peer Sessions have no execution surface.** On install the link creates its own
+Workspace (`对等通信`) and puts every peer Session in it. Those Sessions are
+restricted to `peer_send` / `peer_list` / `peer_status` / `local_send`: no shell,
+no files, no web. Remote work is forwarded to a local Session with `local_send`,
+so a peer can never drive this machine directly.
 
 The receiving side never auto-acknowledges: a bare "收到" from both ends loops
 until the hop limit stops it, burning a model turn per hop. The plugin instead

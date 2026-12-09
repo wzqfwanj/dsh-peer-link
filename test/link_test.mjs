@@ -59,12 +59,15 @@ async function startHub(port = 0) {
 }
 
 /** A Cordis-shaped context: only what the plugin actually touches. */
-function mockCtx({ autoCreate = false } = {}) {
+function mockCtx({ autoCreate = false, workspace = false, liveAgents = [] } = {}) {
   const tools = new Map();
   const sections = [];
   const disposers = [];
   const prompts = [];
   const created = [];
+  const workspaces = [];
+  const restrictions = [];
+  const listeners = new Map();
   const ctx = {
     tools: {
       register(definition) {
@@ -80,6 +83,15 @@ function mockCtx({ autoCreate = false } = {}) {
         sections.push(section);
         return () => {};
       },
+    },
+    on(event, listener) {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+      return () => {
+        const index = list.indexOf(listener);
+        if (index >= 0) list.splice(index, 1);
+      };
     },
     get(service) {
       if (service === 'sessionController') {
@@ -99,6 +111,18 @@ function mockCtx({ autoCreate = false } = {}) {
             : {}),
         };
       }
+      if (service === 'workspaceRegistry' && workspace) {
+        return {
+          async create(path, title) {
+            const id = `ws-${workspaces.length + 1}`;
+            workspaces.push({ id, path, title });
+            return { id, path, title };
+          },
+        };
+      }
+      if (service === 'agents') {
+        return { list: () => liveAgents };
+      }
       return undefined;
     },
     effect(factory) {
@@ -108,7 +132,11 @@ function mockCtx({ autoCreate = false } = {}) {
     },
   };
   return {
-    ctx, tools, sections, prompts, created,
+    ctx, tools, sections, prompts, created, workspaces, restrictions,
+    /** Deliver one plugin event to its listeners. */
+    emit(event, payload) {
+      for (const listener of listeners.get(event) ?? []) listener(payload);
+    },
     stop() {
       for (const dispose of disposers) {
         try {
@@ -453,8 +481,75 @@ const tests = [
       }
     },
   },
-];
+  {
+    label: 'creates its own Workspace and restricts peer Sessions to messaging',
+    async fn() {
+      const hub = await startHub();
+      const a = mockCtx({ workspace: true });
+      const b = mockCtx({ autoCreate: true, workspace: true });
+      try {
+        apply(a.ctx, linkConfig(hub.url, 'home-pc', 'token-home', 'laptop', 'session-on-home-pc'));
+        apply(b.ctx, linkConfig(hub.url, 'laptop', 'token-laptop', 'home-pc', ''));
 
+        await waitFor('the Workspace to be created', () => b.workspaces.length === 1);
+        assert.equal(b.workspaces[0].title, '对等通信');
+        assert.ok(b.workspaces[0].path.endsWith('workspace'), b.workspaces[0].path);
+
+        await waitFor('both links to connect', async () => (await a.tools.get('peer_status').execute({}, {})).connected);
+
+        const sent = await a.tools.get('peer_send').execute({ to: 'laptop', text: 'hello workspace' }, {});
+        assert.equal(sent.delivery, 'delivered', JSON.stringify(sent));
+        await waitFor('B to inject', () => b.prompts.length === 1);
+        assert.equal(b.prompts[0].request.sessionId, 'session-auto-1');
+        assert.equal(b.created[0].request.workspaceId, 'ws-1', 'the peer Session belongs to the link Workspace');
+
+        // A peer Session agent gets exactly the messaging tools.
+        const restricted = [];
+        b.emit('agent/created', {
+          agent: {
+            id: 'session-auto-1',
+            ctx: {
+              tools: {
+                restrict(filter) {
+                  restricted.push(filter);
+                  return () => {};
+                },
+              },
+            },
+          },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.equal(restricted.length, 1, 'the peer Session must be restricted');
+        assert.deepEqual([...restricted[0].allow].sort(), ['local_send', 'peer_list', 'peer_send', 'peer_status']);
+
+        // A non-peer Session is untouched: restrict must never be called.
+        b.emit('agent/created', {
+          agent: {
+            id: 'some-other-session',
+            ctx: {
+              tools: {
+                restrict() {
+                  throw new Error('a non-peer Session must not be restricted');
+                },
+              },
+            },
+          },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+
+        // local_send hands the request to a local Session that can execute.
+        const receipt = await b.tools.get('local_send').execute({ sessionId: 'some-other-session', text: '请处理这个请求' }, {});
+        assert.equal(receipt.accepted, true);
+        assert.equal(receipt.sessionId, 'some-other-session');
+        assert.equal(b.prompts[b.prompts.length - 1].request.sessionId, 'some-other-session');
+      } finally {
+        a.stop();
+        b.stop();
+        await hub.stop();
+      }
+    },
+  },
+];
 console.log('peer link self-loop');
 for (const { label, fn } of tests) {
   try {

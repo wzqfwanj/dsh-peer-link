@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-peer-link",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Peer link: two DSH instances exchange messages through a peer-hub relay. Inbound messages land in a dedicated Session; peer_send / peer_list / peer_status tools let the model answer.",
+  "description": "Peer link: two DSH instances exchange messages through a peer-hub relay. Peer traffic lands in its own Workspace; peer Sessions are restricted to messaging tools only (peer_send / peer_list / peer_status / local_send).",
   "license": "MIT",
   "exports": {
     ".": "./index.js",

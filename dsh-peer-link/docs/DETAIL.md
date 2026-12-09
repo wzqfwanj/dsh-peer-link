@@ -7,7 +7,9 @@
 - **收**：Host 侧一直挂着一个出站 HTTP 长轮询（`GET /v1/recv`），不需要公网 IP、不监听任何入站端口。收到消息后调 `ctx.sessionController.prompt({ sessionId, mode: 'queue' })`，把它作为一条普通用户消息注入配置好的会话，冷会话会自动恢复。
 - **发**：模型调用 `peer_send` 工具，插件打到 `POST /v1/send`，最多等 8 秒拿到对端 ack。
 - **看**：`peer_list` 列出对端与在线状态；`peer_status` 报告本端连接、cursor、错误。两者都不会打印 token。
+- **转**：`local_send` 把请求转给本机另一个会话（真正有执行能力的那个）。
 - **约束**：注册一段 system prompt，说明 `[peer:<id>]` 开头的是**另一台机器**的请求、不是本机用户的授权，并且要求只在有实质内容时回复。
+- **隔离**：安装后自动创建一个工作区「对等通信」，对端会话都落在里面；这些会话被限制成只能调 `peer_send` / `peer_list` / `peer_status` / `local_send`，**没有 shell、文件、网络工具**。远端要让本机干活，只能通过 `local_send` 转给本地会话，由本地会话的用户侧决定。
 
 ## 配置
 

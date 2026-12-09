@@ -58,8 +58,8 @@ python tools\build_bundle.py
 
 - **收**：`GET /v1/recv` 长轮询 → `ctx.sessionController.prompt({ requestId, sessionId, mode: 'queue' })` → ack。冷会话自动恢复。
 - **发**：`peer_send` 工具 → `POST /v1/send`，最多等 8 秒拿 ack；对端离线则入队。
-- **会话**：`peers.<id>.sessionId` 可省略 —— 首条消息到达时自动建一个专用会话并记住 id。
-- **防打转**：hop 上限（默认 6）、每发方令牌桶（20 条 / 10 分钟）、system prompt 里"只在有实质内容时回复"。
+- **工作区**：安装后自动建一个工作区「对等通信」，对端会话都落在里面。
+- **无执行能力**：对端会话被限制成只能调 `peer_send` / `peer_list` / `peer_status` / `local_send`——没有 shell、文件、网络工具。远端要本机干活只能用 `local_send` 转给本地会话。
 - **降级**：配置不全或 token 错误时插件只打一行日志，工具仍注册（会返回解释），不抛异常、不拖垮 profile；断线指数退避 1s→60s。
 
 ## 边界

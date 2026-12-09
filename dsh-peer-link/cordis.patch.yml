@@ -18,6 +18,10 @@
 #     maxBytes: 32768
 #   behavior:
 #     sendMeta: false                 # include thread/hop in the inbound prefix
+#   workspace:
+#     enabled: true                   # create the "对等通信" Workspace on install
+#     title: 对等通信
+#     # dir: 'C:\path\to\workspace'
 - insert:
     - id: peer-link
       name: '@local/dsh-peer-link'

@@ -39,6 +39,7 @@ function captureTools() {
       },
     },
     systemPrompt: { section: () => () => {} },
+    on: () => () => {},
     get: () => undefined,
     effect(factory) {
       factory();
@@ -56,7 +57,7 @@ function captureTools() {
 }
 
 const definitions = captureTools();
-assert.deepEqual([...definitions.keys()].sort(), ['peer_list', 'peer_send', 'peer_status']);
+assert.deepEqual([...definitions.keys()].sort(), ['local_send', 'peer_list', 'peer_send', 'peer_status']);
 
 const samples = {
   peer_send: {
@@ -85,8 +86,12 @@ const samples = {
       pollTimeoutMs: 25000,
       limits: { maxHop: 6, maxBytes: 32768 },
       stateDir: 'C:/tmp',
-      version: '0.1.0',
+      version: '0.2.0',
     },
+  },
+  local_send: {
+    args: { sessionId: 'session-work', text: 'please handle this' },
+    output: { sessionId: 'session-work', accepted: true },
   },
 };
 
