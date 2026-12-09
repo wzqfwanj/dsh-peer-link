@@ -29,6 +29,31 @@ hub.py    127.0.0.1:8765  中继；监听 peers.json 变化，注册即生效
 
 注册会把新 peer 写进 `peers.json`（原子替换），hub 在下一次请求时发现 mtime 变化就重载。
 
+## 第二台机器：`ssh dev`（Linux，peer id: laptop）
+
+dev 主机（Ubuntu 24.04）上没有桌面环境，跑的是 DSH 的 **web profile**，只监听回环，插件主动出站连 hub。
+
+| 项 | 值 |
+|---|---|
+| Node | `/opt/node24`（v24.9.0，DSH 要求 `>=24.9`；系统自带的是 18） |
+| DSH | `npm i -g @deepseek-ai/dsh@0.2.3-alpha.4`（装在 `/opt/node24/bin`） |
+| profile | `~/.dsh/profiles/web`；`dsh plugin --profile web add /root/dsh-peer-link` 装插件 |
+| 配置 | `~/.dsh/profiles/web/cordis.patch.yml`：`self: laptop`、`hubUrl`、`tokenFile: /root/.dsh/peer-link/token`、`peers: local + top` |
+| 模型 | `DEEPSEEK_API_KEY` 放 `/root/.dsh/dsh-web.env`（600），由 systemd 读入 |
+| 服务 | `dsh-web-laptop.service`（`Restart=always`），`dsh web --host 127.0.0.1 --port 9777 --no-open` |
+| 状态 | `~/.dsh/peer-link/{state.json,peer-link.log}`，工作区在 `~/.dsh/peer-link/workspace` |
+
+装 Node 与 DSH：
+
+```bash
+curl -fsSL https://nodejs.org/dist/v24.9.0/node-v24.9.0-linux-x64.tar.xz -o /tmp/node24.tar.xz
+tar -xJf /tmp/node24.tar.xz -C /opt && ln -sfn /opt/node-v24.9.0-linux-x64 /opt/node24
+export PATH=/opt/node24/bin:$PATH
+npm i -g pnpm@11 @deepseek-ai/dsh@0.2.3-alpha.4
+```
+
+验证过的行为：`local → laptop` 一来一回；`laptop → top → laptop → local` 中转平台原话；插件日志 `start self=laptop` / `connected` / `workspace-ready`。
+
 ## 加一台机器
 
 ```bash
