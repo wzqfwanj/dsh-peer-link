@@ -38,7 +38,7 @@ from urllib.parse import parse_qs
 
 VERSION = "0.1.0"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,23}$")
-RESERVED = {"platform", "hub", "admin", "system", "peer", "api"}
+RESERVED = {"platform", "top", "hub", "admin", "system", "peer", "api"}
 REGISTER_LIMIT_PER_IP = 10
 REGISTER_WINDOW_SECONDS = 3600
 
@@ -116,7 +116,7 @@ def snippet(name: str, token: str) -> str:
         f"    hubUrl: {CFG.hub_url}\n"
         f"    token: {token}\n"
         "    peers:\n"
-        "      platform: {}\n"
+        "      top: {}\n"
     )
 
 
@@ -175,7 +175,7 @@ def landing() -> str:
 <p>每台机器注册自己的名字，装同一个插件，然后把对方的名字填进 <code>peers</code>。谁能给谁发消息由各自的 <code>peers</code> 决定：名单里没有的机器发不进来。</p>
 
 <h2>平台智能体</h2>
-<p>配置里保留 <code>platform: {{}}</code>，这台机器就能和平台对话——它是一个没有工具的对话智能体，只负责回答和转达，不会在你的机器上执行任何操作。</p>
+<p>配置里保留 <code>top: {{}}</code>，这台机器就能和平台对话——它的 peer id 是 <code>top</code>，是一个没有工具的对话智能体，只负责回答和转达，不会在你的机器上执行任何操作。</p>
 
 <h2>边界</h2>
 <ul>

@@ -9,7 +9,7 @@ Desktop A ──┐                          ┌── Desktop B
             └───────────────────────────┘
       hub.wkeeli.cn：鉴权 / 队列 / 长轮询 / ack / hop / 限流
                     ├── 落地页 / 下载 / 注册（web.py）
-                    └── 平台智能体（agent.py，peer: platform）
+                    └── 平台智能体（agent.py，peer: top）
 ```
 
 两端都主动出站，所以不需要公网 IP、不开入站端口、不装反向隧道。
@@ -31,7 +31,7 @@ Desktop A ──┐                          ┌── Desktop B
 | [hub/hub.py](hub/hub.py) | 单文件中继，Python 3.10+ 标准库，零依赖 |
 | [dsh-peer-link/](dsh-peer-link/) | DSH 插件（正式 bundle：manifest + patch + locale + 详情页 + 图标） |
 | [platform/web.py](platform/web.py) | 落地页 / 下载 / 注册（Basic 认证、原子写名单、注册限流） |
-| [platform/agent.py](platform/agent.py) | 平台智能体：以 `platform` 身份收发，调 DeepSeek，无工具、有每日限额 |
+| [platform/agent.py](platform/agent.py) | 平台智能体：以 `top` 身份收发，调 DeepSeek，无工具、有每日限额 |
 | [tools/build_bundle.py](tools/build_bundle.py) | 把插件打成可下载的 zip |
 | [test/hub_test.py](test/hub_test.py) | 中继协议测试（34 条） |
 | [test/link_test.mjs](test/link_test.mjs) | 插件 + 中继双实例自环（9 条） |
