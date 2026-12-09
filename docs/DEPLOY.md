@@ -1,6 +1,6 @@
-# 部署记录（M1 服务端）
+# 部署记录
 
-`hub.wkeeli.cn` 已上线并验证（2026-12-09）。下面是实际落地的内容，重装或加机器时照抄。
+`hub.wkeeli.cn` 已上线并验证（2026-12-09）：中继 + 平台网页 + 平台智能体。下面是实际落地的内容，重装或加机器时照抄。
 
 ## 现状
 
@@ -8,15 +8,26 @@
 |---|---|
 | 域名 | `hub.wkeeli.cn` → `8.133.209.25`（A 记录，未走 CDN） |
 | TLS | Caddy v2.11.4 自动签发（Let's Encrypt 生产环境，HTTP-01） |
-| 反代 | `Caddyfile` 独立站点块 → `127.0.0.1:8765`，`flush_interval -1` |
-| 服务 | systemd `dsh-peer-hub.service`，`enabled` + `Restart=always` |
+| 路由 | `/v1/*`、`/healthz` → `127.0.0.1:8765`（中继）；其余 → `127.0.0.1:8766`（网页，Basic 认证） |
+| 服务 | `dsh-peer-hub`、`dsh-peer-web`、`dsh-peer-agent`，均 `enabled` + `Restart=always` |
 | 进程用户 | `dsh-peer`（system 用户，无 shell、无 home） |
-| 代码 | `/opt/dsh-peer-hub/hub.py`（root:root 0644） |
-| 凭据 | `/etc/dsh-peer-hub/peers.json`（root:dsh-peer 0640） |
-| 监听 | `127.0.0.1:8765`，公网只经 443 |
+| 代码 | `/opt/dsh-peer-hub/hub.py`、`/opt/dsh-peer-platform/{web.py,agent.py,dsh-peer-link.zip}` |
+| 凭据 | `/etc/dsh-peer-hub/peers.json`（root:dsh-peer 0660，目录 0770） |
+| 平台配置 | `/etc/dsh-peer-platform/{web.env,agent.env}`（root:dsh-peer 0640，含网页密码与模型 key） |
+| 监听 | 8765 / 8766 都只在回环，公网仅 443 |
 | 状态 | 全内存；重启丢队列（客户端会据 instance 变化重置 cursor） |
 
-验证过的行为：公网 HTTPS `healthz` 正常、两台"插件实例"经公网一来回 175 ms（重启后 104 ms）、hub 重启后自动重连且消息不丢。
+验证过的行为：公网 HTTPS 页面 401/200、zip 下载、注册后中继**不重启**即接受新 token、撤销后立即 401、平台智能体用 DeepSeek 真实回信（3 秒内）。
+
+## 平台三件套
+
+```
+web.py    127.0.0.1:8766  落地页 / 下载 / 注册；HTTP Basic 认证
+agent.py  作 peer "platform" 收发；DeepSeek；无工具；每日限额
+hub.py    127.0.0.1:8765  中继；监听 peers.json 变化，注册即生效
+```
+
+注册会把新 peer 写进 `peers.json`（原子替换），hub 在下一次请求时发现 mtime 变化就重载。
 
 ## 加一台机器
 
