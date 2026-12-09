@@ -1,0 +1,29 @@
+{
+  "name": "@local/dsh-peer-link",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Peer link: two DSH instances exchange messages through a peer-hub relay. Inbound messages land in a dedicated Session; peer_send / peer_list / peer_status tools let the model answer.",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

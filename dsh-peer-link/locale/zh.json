@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "对等通信",
+    "description": "让两台机器上的 DSH 通过 peer-hub 互相发消息：出站长轮询接收入站消息并注入指定会话，模型用 peer_send 回复。需要一台可访问的 peer-hub。",
+    "detail": "docs/DETAIL.md"
+  }
+}

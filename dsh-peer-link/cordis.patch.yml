@@ -1,0 +1,24 @@
+# Insert the peer link row into this profile.
+#
+# The row ships with an empty config on purpose: `normalize()` validates it and
+# refuses to poll until `self`, `hubUrl`, at least one peer Session, and a token
+# are supplied. Fill them in through the Plugins page (or this file) after
+# installing the bundle. Shape:
+#
+#   self: home-pc                      # this machine's peer id, must match the hub
+#   hubUrl: https://hub.example.com   # trailing slashes are stripped
+#   tokenFile: 'C:\Users\me\.dsh\peer-link\token'
+#   peers:
+#     laptop:
+#       sessionId: session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+#       # or omit sessionId (and optionally set cwd) to let the link mint one
+#       # dedicated Session on the first inbound message
+#   limits:
+#     maxHop: 6
+#     maxBytes: 32768
+#   behavior:
+#     sendMeta: false                 # include thread/hop in the inbound prefix
+- insert:
+    - id: peer-link
+      name: '@local/dsh-peer-link'
+      config: {}

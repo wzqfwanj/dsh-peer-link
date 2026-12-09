@@ -1,0 +1,8 @@
+{
+  "home-pc": {
+    "token": "replace-with-32-random-bytes-hex"
+  },
+  "laptop": {
+    "token": "replace-with-another-32-random-bytes-hex"
+  }
+}

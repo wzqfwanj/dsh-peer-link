@@ -1,0 +1,6 @@
+node_modules/
+*.log
+*.tmp
+__pycache__/
+.server/
+platform/dist/
