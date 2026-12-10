@@ -669,6 +669,43 @@ class Chat:
                 "channel": channel,
             }
 
+    def prune_missing_media(self, audio_dir: Path, image_dir: Path) -> dict[str, int]:
+        """Clear signed media URLs whose local file disappeared (cleanup/restore).
+
+        A dangling `/api/voice/<id>.wav` or `/api/images/<name>` would make the
+        browser fail that media forever, so drop the reference instead.
+        """
+        cleared = {"audio": 0, "image": 0}
+        with self.lock:
+            if self.db is None:
+                return cleared
+            try:
+                rows = self.db.execute(
+                    "SELECT id, audio_url, image_url FROM messages"
+                    " WHERE audio_url LIKE '%/api/voice/%' OR image_url LIKE '%/api/images/%'"
+                ).fetchall()
+                for message_id, audio_url, image_url in rows:
+                    if audio_url and "/api/voice/" in audio_url:
+                        name = urlparse(audio_url).path.rsplit("/", 1)[-1]
+                        if name and not (audio_dir / name).is_file():
+                            self.db.execute(
+                                "UPDATE messages SET audio_url = NULL, audio_updated_at = NULL WHERE id = ?",
+                                (message_id,),
+                            )
+                            cleared["audio"] += 1
+                    if image_url and "/api/images/" in image_url:
+                        name = urlparse(image_url).path.rsplit("/", 1)[-1]
+                        if name and not (image_dir / name).is_file():
+                            self.db.execute(
+                                "UPDATE messages SET image_url = NULL WHERE id = ?",
+                                (message_id,),
+                            )
+                            cleared["image"] += 1
+                self.db.commit()
+            except (sqlite3.Error, OSError) as exc:
+                print(f"[web] media prune failed: {exc!r}", flush=True)
+        return cleared
+
     def get(self, message_id: int) -> dict[str, Any] | None:
         with self.lock:
             if self.db is not None:
@@ -1190,7 +1227,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         media = CONTENT_TYPES.get("." + name.rsplit(".", 1)[-1], "application/octet-stream")
-        self._send(200, target.read_bytes(), media, {"Cache-Control": "private, max-age=3600"})
+        self._serve_media(target, media)
 
     def _serve_voice(self, path: str) -> None:
         """Serve one signed auto-TTS WAV; unsigned or expired URLs are refused."""
@@ -1219,7 +1256,40 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             self._json(404, {"error": "not found"})
             return
-        self._send(200, target.read_bytes(), "audio/wav", {"Cache-Control": "private, max-age=3600"})
+        self._serve_media(target, "audio/wav")
+
+    def _serve_media(self, target: Path, content_type: str) -> None:
+        """Serve a media file with byte-range support (browsers request ranges)."""
+        try:
+            data = target.read_bytes()
+        except OSError:
+            self._json(404, {"error": "not found"})
+            return
+        total = len(data)
+        start, end, status = 0, total - 1, 200
+        header = (self.headers.get("Range") or "").strip()
+        if header.startswith("bytes=") and total > 0:
+            spec = header[len("bytes="):].split(",")[0].strip()
+            try:
+                if spec.startswith("-"):
+                    length = int(spec[1:])
+                    if length > 0:
+                        start = max(0, total - length)
+                else:
+                    first, _, last = spec.partition("-")
+                    start = int(first) if first else 0
+                    if last:
+                        end = min(total - 1, int(last))
+            except ValueError:
+                start, end = 0, total - 1
+            if start >= total:
+                self._send(416, b"", content_type, {"Content-Range": f"bytes */{total}"})
+                return
+            status = 206
+        extra = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"}
+        if status == 206:
+            extra["Content-Range"] = f"bytes {start}-{end}/{total}"
+        self._send(status, data[start:end + 1], content_type, extra)
 
 
 def main() -> int:
@@ -1231,6 +1301,9 @@ def main() -> int:
     server.daemon_threads = True
     port = server.server_address[1]
     threading.Thread(target=chat_poller, daemon=True).start()
+    pruned = CHAT.prune_missing_media(CFG.audio_dir, CFG.image_dir)
+    if pruned["audio"] or pruned["image"]:
+        print(json.dumps({"event": "media-prune", **pruned}, ensure_ascii=False), flush=True)
     print(
         json.dumps(
             {

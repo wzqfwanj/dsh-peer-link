@@ -21,8 +21,6 @@ const sending = ref(false);
 const audioEls = new Map();
 /** voice keys waiting to be played, in arrival order */
 const queue = ref([]);
-const blocked = ref(new Set());
-const failed = ref(new Set());
 /** message ids already queued for autoplay, so a late TTS update never replays */
 const playedIds = new Set();
 let timer = null;
@@ -119,11 +117,6 @@ function splitImages(text) {
     .replace(/[ \t]{2,}/g, " ")
     .trim();
   return { body, images };
-}
-
-function refreshSets() {
-  blocked.value = new Set(blocked.value);
-  failed.value = new Set(failed.value);
 }
 
 function keyOf(channel, message) {
@@ -271,15 +264,10 @@ async function pump() {
     playing.value = key;
     const played = element.play();
     if (played && typeof played.catch === "function") {
-      played.catch((reason) => {
+      // No visible control: a refused or broken autoplay just stays silent and
+      // the reader can click the bubble to play it.
+      played.catch(() => {
         playing.value = "";
-        if (reason && reason.name === "NotAllowedError") {
-          blocked.value.add(key);
-          queue.value.unshift(key);
-        } else {
-          failed.value.add(key);
-        }
-        refreshSets();
       });
     }
     return;
@@ -292,8 +280,6 @@ function onEnded(message) {
 }
 
 function onError(message) {
-  failed.value.add(message.key);
-  refreshSets();
   if (playing.value === message.key) playing.value = "";
   pump();
 }
@@ -307,14 +293,10 @@ function playNow(message) {
   if (played && typeof played.then === "function") {
     played
       .then(() => {
-        blocked.value.delete(message.key);
-        failed.value.delete(message.key);
-        refreshSets();
         playing.value = message.key;
       })
       .catch(() => {
-        failed.value.add(message.key);
-        refreshSets();
+        playing.value = "";
       });
   }
 }
@@ -558,19 +540,10 @@ onBeforeUnmount(() => {
             :ref="(element) => setAudio(message.key, element)"
             class="voiceAudio"
             :src="message.voice"
-            preload="auto"
+            preload="none"
             @ended="onEnded(message)"
             @error="onError(message)"
           ></audio>
-          <button
-            v-if="message.voice && (blocked.has(message.key) || failed.has(message.key))"
-            class="playBtn"
-            type="button"
-            title="播放语音"
-            @click.stop="playNow(message)"
-          >
-            ▶ 语音
-          </button>
         </div>
       </div>
     </div>
@@ -864,24 +837,6 @@ onBeforeUnmount(() => {
 }
 
 /* The only visible play control: a fallback when the browser refused autoplay. */
-.playBtn {
-  margin-top: 2px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 11px;
-  line-height: 20px;
-  cursor: pointer;
-}
-
-.playBtn:hover {
-  color: var(--fg);
-  background: var(--hover);
-}
-
 .row {
   flex: none;
   display: flex;

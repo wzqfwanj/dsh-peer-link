@@ -196,6 +196,8 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   （来自本机 ~/.bailian/config.json）、`TTS_MAX_CHARS`、`TTS_TIMEOUT_SECONDS`、`AUDIO_DIR`、`AUDIO_SIGN_SECRET`、`AUDIO_TTL_SECONDS`。
 - 存储：`/opt/dsh-peer-platform/data/audio/<message_id>.wav`（ReadWritePaths 已覆盖 data 目录）。
 - 读取：`GET /api/voice/<id>.wav?exp=<ts>&sig=<hmac>`，签名 = HMAC-SHA256(`<file>.<exp>`, `AUDIO_SIGN_SECRET`)；
+  该路由与 `/api/images/*` 一样支持 HTTP Range（返回 206 + Content-Range，浏览器媒体加载更稳），
+  并对不存在的文件返回 404。启动时 web.py 会清理指向已删除本地文件的 audio_url / image_url（`media-prune` 日志）。
   无签名/错签/过期 → 403；Caddy 对 `/api/voice/*` 免 SSO，便于本机 DSH/播放器直接取。
 - 轻量轮询：`GET /api/audio_updates?channel=<ch>&since_ts=<ts>` → 返回该通道自 since_ts 之后 audio_url 有更新的
   {id,url,ts} 列表与服务器 now；前端 800ms 轮询，把 audioUrl 挂到已渲染消息上，非首屏历史且当前通道才自动播。
