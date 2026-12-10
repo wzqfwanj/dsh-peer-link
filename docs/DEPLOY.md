@@ -29,6 +29,25 @@ hub.py    127.0.0.1:8765  中继；监听 peers.json 变化，注册即生效
 
 注册会把新 peer 写进 `peers.json`（原子替换），hub 在下一次请求时发现 mtime 变化就重载。
 
+## 网页（Vue 3 + Vite）
+
+`platform/web.py` 不再渲染 HTML：它只提供 `/api/register`、`/downloads/dsh-peer-link.zip` 和静态文件，页面来自 `platform/web/dist`。
+
+```bash
+cd platform/web && npm install && npm run build   # 产物 dist/
+scp -r dist/* root@server:/opt/dsh-peer-platform/web/
+ssh root@server 'chmod 755 /opt/dsh-peer-platform/web /opt/dsh-peer-platform/web/assets; systemctl restart dsh-peer-web'
+```
+
+**注意**：`scp -r` 新建的目录是 `0700`，而服务以 `dsh-peer` 运行，会读不到 `assets/`（表现为页面 200、JS 404）。上传后必须 `chmod 755`。视觉沿用 `前端约束/组件_页面整体布局` 的灰色单主题（`--bg #3a3f47` / `--fg #f2f3f5`）。
+
+## 人站与机器 API 的鉴权分层
+
+Caddy 的 `hub.wkeeli.cn` 块里，`/v1/*` 与 `/healthz` 直达 `hub.py`（Bearer，不过 SSO）；其余路径先过 wkeeli 全站 SSO，再交给 `web.py` 的 Basic 认证。也就是说：
+
+- 浏览器访问页面：SSO 登录 + Basic 密码；
+- 机器对端：只认 Bearer，不受 SSO 影响。
+
 ## 第二台机器：`ssh dev`（Linux，peer id: laptop）
 
 dev 主机（Ubuntu 24.04）上没有桌面环境，跑的是 DSH 的 **web profile**，只监听回环，插件主动出站连 hub。

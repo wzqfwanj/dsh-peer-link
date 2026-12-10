@@ -138,6 +138,7 @@ class PlatformTests(unittest.TestCase):
                 "PLATFORM_PORT": "0",
                 "PEERS_FILE": self.peers_file,
                 "BUNDLE_FILE": self.bundle,
+                "WEB_DIST": os.path.join(ROOT, "platform", "web", "dist"),
                 "HUB_URL": "https://hub.example.test",
                 "PLATFORM_PASSWORD": "",
             },
@@ -176,13 +177,14 @@ class PlatformTests(unittest.TestCase):
             return exc.code, exc.read(), dict(exc.headers)
 
     def register(self, name: str):
-        data = urllib.parse.urlencode({"name": name}).encode()
-        request = urllib.request.Request(self.web_url + "/register", data=data, method="POST")
+        data = json.dumps({"name": name}).encode()
+        request = urllib.request.Request(self.web_url + "/api/register", data=data, method="POST")
+        request.add_header("Content-Type", "application/json")
         try:
             with urllib.request.urlopen(request, timeout=20) as response:
-                return response.status, response.read().decode("utf-8")
+                return response.status, json.loads(response.read().decode())
         except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8")
+            return exc.code, json.loads(exc.read().decode())
 
     def hub_call(self, path: str, token: str, payload: dict | None = None):
         data = json.dumps(payload).encode() if payload else None
@@ -200,8 +202,15 @@ class PlatformTests(unittest.TestCase):
     def test_landing_page_and_download(self) -> None:
         status, body, _ = self.get(self.web_url + "/")
         self.assertEqual(status, 200)
-        self.assertIn("DSH 对等通信".encode(), body)
-        self.assertIn(b"/downloads/dsh-peer-link.zip", body)
+        self.assertIn("<title>对等通信</title>".encode(), body)
+        self.assertIn(b'<div id="app">', body)
+
+        # The built bundle is what renders the page; it must reference the zip.
+        asset = re.search(rb'src="\./(assets/[^"]+\.js)"', body)
+        self.assertIsNotNone(asset, "index.html must reference the built JS entry")
+        status, script, _ = self.get(self.web_url + "/" + asset.group(1).decode())
+        self.assertEqual(status, 200)
+        self.assertIn(b"dsh-peer-link.zip", script)
 
         status, body, headers = self.get(self.web_url + "/downloads/dsh-peer-link.zip")
         self.assertEqual(status, 200)
@@ -209,12 +218,13 @@ class PlatformTests(unittest.TestCase):
         self.assertTrue(body.startswith(b"PK"))
 
     def test_registration_creates_a_live_peer(self) -> None:
-        status, markup = self.register("alice")
-        self.assertEqual(status, 201, markup[:300])
-        match = TOKEN_RE.search(markup)
-        self.assertIsNotNone(match, "the page must show the token once")
-        token = match.group(1)
-        self.assertIn("alice", markup)
+        status, payload = self.register("alice")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["peer"], "alice")
+        token = payload["token"]
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        self.assertIn("self: alice", payload["snippet"])
+        self.assertIn("top: {}", payload["snippet"])
 
         # The hub must accept the brand-new token without a restart.
         status, health = self.hub_call("/healthz", token)
@@ -228,9 +238,9 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_message_reaches_the_platform_agent_and_comes_back(self) -> None:
-        status, markup = self.register("bob")
-        self.assertEqual(status, 201)
-        token = TOKEN_RE.search(markup).group(1)
+        status, payload = self.register("bob")
+        self.assertEqual(status, 200)
+        token = payload["token"]
 
         status, sent = self.hub_call(
             "/v1/send",
@@ -255,6 +265,7 @@ class PlatformTests(unittest.TestCase):
                 "PLATFORM_PORT": "0",
                 "PEERS_FILE": self.peers_file,
                 "BUNDLE_FILE": self.bundle,
+                "WEB_DIST": os.path.join(ROOT, "platform", "web", "dist"),
                 "PLATFORM_PASSWORD": "s3cret",
                 "PLATFORM_USER": "peer",
             },

@@ -30,7 +30,8 @@ Desktop A ──┐                          ┌── Desktop B
 |---|---|
 | [hub/hub.py](hub/hub.py) | 单文件中继，Python 3.10+ 标准库，零依赖 |
 | [dsh-peer-link/](dsh-peer-link/) | DSH 插件（正式 bundle：manifest + patch + locale + 详情页 + 图标） |
-| [platform/web.py](platform/web.py) | 落地页 / 下载 / 注册（Basic 认证、原子写名单、注册限流） |
+| [platform/web.py](platform/web.py) | 平台后端：注册 API、插件下载、静态站点（Basic 认证、原子写名单、注册限流） |
+| [platform/web/](platform/web/) | 平台前端：Vue 3 + Vite，按 `前端约束/组件_页面整体布局` 的灰色单主题模板（构建产物在 `platform/web/dist`） |
 | [platform/agent.py](platform/agent.py) | 平台智能体：以 `top` 身份收发，调 DeepSeek，无工具、有每日限额 |
 | [tools/build_bundle.py](tools/build_bundle.py) | 把插件打成可下载的 zip |
 | [test/hub_test.py](test/hub_test.py) | 中继协议测试（34 条） |
@@ -50,6 +51,11 @@ node test\link_test.mjs
 node test\schema_test.mjs
 python test\platform_test.py -v
 python tools\build_bundle.py
+
+# 平台前端（改完页面要重新构建；web.py 直接服务 dist）
+cd platform\web
+npm install
+npm run build
 ```
 
 `platform_test.py` 会同时起中继、网页、智能体和一个假模型端点，验证完整链路，不需要外网也不需要真实 key。
