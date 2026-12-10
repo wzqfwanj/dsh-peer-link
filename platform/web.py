@@ -131,6 +131,33 @@ def snippet(name: str, token: str) -> str:
     )
 
 
+def install_prompt(name: str, token: str) -> str:
+    """A copy-paste prompt that lets the user's own DSH do the installation."""
+    return (
+        "帮我在这台电脑上安装并配置 DSH 对等通信插件（peer-link），装好后告诉我连接是否成功。\n"
+        "\n"
+        "1. 获取插件：从 GitHub 克隆 https://github.com/wzqfwanj/dsh-peer-link 到一个稳定目录"
+        "（例如 ~/.dsh/plugins/dsh-peer-link）。\n"
+        "2. 安装进当前 profile：用 plugin_manager 的 install_bundle 指向该目录"
+        "（等价命令：dsh plugin --profile <profile> add <目录>）。\n"
+        "3. 在当前 profile 的 cordis.patch.yml 顶层列表追加下面这一段，不要改动文件里已有的行：\n"
+        "\n"
+        "```yaml\n"
+        "- id: peer-link\n"
+        "  name: '@local/dsh-peer-link'\n"
+        "  config:\n"
+        f"    self: {name}\n"
+        f"    hubUrl: {CFG.hub_url}\n"
+        f"    token: {token}\n"
+        "    peers:\n"
+        "      top: {}\n"
+        "```\n"
+        "\n"
+        "4. 重载插件（Plugins 页停用再启用，或重启 dsh），然后调用 peer_status 确认 connected 为 true。\n"
+        "5. 这个 token 是这台机器的入口凭据：不要提交到仓库，也不要贴到公开渠道。\n"
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = f"peer-link-platform/{VERSION}"
@@ -256,7 +283,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(409, {"error": "生成失败，请重试"})
                     return
             print(f"[web] registered peer={name}", flush=True)
-            self._json(200, {"peer": name, "token": token, "snippet": snippet(name, token)})
+            self._json(200, {
+                "peer": name,
+                "token": token,
+                "prompt": install_prompt(name, token),
+                "snippet": snippet(name, token),
+            })
         except Exception as exc:  # noqa: BLE001
             print(f"[web] error {exc!r}", flush=True)
             self._json(500, {"error": "internal error"})

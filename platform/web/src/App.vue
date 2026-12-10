@@ -1,5 +1,5 @@
 <script setup>
-import RegisterForm from "./components/RegisterForm.vue";
+import InstallPrompt from "./components/InstallPrompt.vue";
 </script>
 
 <template>
@@ -12,13 +12,16 @@ import RegisterForm from "./components/RegisterForm.vue";
     </header>
 
     <div class="content">
-      <p><a href="downloads/dsh-peer-link.zip">下载插件 dsh-peer-link.zip</a></p>
+      <p>
+        给这台机器起个名字，生成一段安装提示词；把它整段复制给你的 DSH，
+        它会自己装好插件、写好配置并连上中继。
+      </p>
 
-      <RegisterForm />
+      <InstallPrompt />
 
       <p class="note">
-        把生成的配置粘进 DSH 的 <code>cordis.patch.yml</code>，保存即生效。消息走
-        <code>hub.wkeeli.cn</code> 中继，两端都只出站；对端会话没有执行能力，只能收发消息。
+        插件源码：<a href="https://github.com/wzqfwanj/dsh-peer-link">github.com/wzqfwanj/dsh-peer-link</a>。
+        消息走 <code>hub.wkeeli.cn</code> 中继，两端都只出站；对端会话没有执行能力，只能收发消息。
       </p>
     </div>
   </main>
@@ -26,7 +29,7 @@ import RegisterForm from "./components/RegisterForm.vue";
 
 <style scoped>
 .note {
-  margin-top: 28px;
+  margin-top: 32px;
   color: var(--muted);
   font-size: 12px;
 }

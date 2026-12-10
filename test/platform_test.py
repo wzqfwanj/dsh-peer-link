@@ -206,12 +206,12 @@ class PlatformTests(unittest.TestCase):
         self.assertIn("<title>对等通信</title>".encode(), body)
         self.assertIn(b'<div id="app">', body)
 
-        # The built bundle is what renders the page; it must reference the zip.
+        # The built bundle is what renders the page; it must name the repo.
         asset = re.search(rb'src="\./(assets/[^"]+\.js)"', body)
         self.assertIsNotNone(asset, "index.html must reference the built JS entry")
         status, script, _ = self.get(self.web_url + "/" + asset.group(1).decode())
         self.assertEqual(status, 200)
-        self.assertIn(b"dsh-peer-link.zip", script)
+        self.assertIn(b"github.com/wzqfwanj/dsh-peer-link", script)
 
         status, body, headers = self.get(self.web_url + "/downloads/dsh-peer-link.zip")
         self.assertEqual(status, 200)
@@ -226,6 +226,15 @@ class PlatformTests(unittest.TestCase):
         self.assertRegex(token, r"^[0-9a-f]{64}$")
         self.assertIn("self: alice", payload["snippet"])
         self.assertIn("top: {}", payload["snippet"])
+
+        # The page hands out a prompt, not a YAML blob: it must carry the repo,
+        # the identity and the token, so the user's own DSH can install it.
+        prompt = payload["prompt"]
+        self.assertIn("https://github.com/wzqfwanj/dsh-peer-link", prompt)
+        self.assertIn("self: alice", prompt)
+        self.assertIn("hubUrl: https://hub.example.test", prompt)
+        self.assertIn(payload["token"], prompt)
+        self.assertIn("peer_status", prompt)
 
         # The hub must accept the brand-new token without a restart.
         status, health = self.hub_call("/healthz", token)
