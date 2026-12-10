@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Peer link",
+    "title": "dsh-peer-link",
     "description": "Lets two DSH instances exchange messages through a peer-hub relay: an outbound long poll injects inbound messages into a dedicated Session, and the model answers with peer_send. Requires a reachable peer-hub.",
     "detail": "docs/DETAIL.md"
   }

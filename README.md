@@ -1,4 +1,4 @@
-# DSH 对等通信（peer-link）
+# dsh-peer-link（对等通信插件）
 
 两台装好 DeepSeek Harness 的电脑，装上同一个插件，就能**平等地互相发消息**；平台自己也是一个可以对话的智能体。
 

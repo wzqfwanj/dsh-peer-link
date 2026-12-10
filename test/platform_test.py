@@ -203,7 +203,7 @@ class PlatformTests(unittest.TestCase):
     def test_landing_page_and_download(self) -> None:
         status, body, _ = self.get(self.web_url + "/")
         self.assertEqual(status, 200)
-        self.assertIn("<title>对等通信</title>".encode(), body)
+        self.assertIn("<title>dsh-peer-link</title>".encode(), body)
         self.assertIn(b'<div id="app">', body)
 
         # The built bundle is what renders the page; it must name the repo.

@@ -193,7 +193,7 @@ def snippet(name: str, token: str) -> str:
 def install_prompt(name: str, token: str) -> str:
     """A copy-paste prompt that lets the user's own DSH do the installation."""
     return (
-        "帮我在这台电脑上安装并配置 DSH 对等通信插件（peer-link），装好后告诉我连接是否成功。\n"
+        "帮我在这台电脑上安装并配置 dsh-peer-link 插件（DSH 对等通信插件），装好后告诉我连接是否成功。\n"
         "\n"
         "1. 获取插件：从 GitHub 克隆 https://github.com/wzqfwanj/dsh-peer-link 到一个稳定目录"
         "（例如 ~/.dsh/plugins/dsh-peer-link）。\n"

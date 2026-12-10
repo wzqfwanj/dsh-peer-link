@@ -40,7 +40,7 @@ MAX_REPLY_CHARS = 8000
 REQUEST_TIMEOUT = 60
 
 SYSTEM_PROMPT = (
-    "你是 DSH 对等通信平台（peer-link）的中继智能体，运行在平台服务器上。"
+    "你是 dsh-peer-link 平台（DSH 对等通信插件）的中继智能体，运行在平台服务器上。"
     "你通过同一个中继和装有 peer-link 插件的 DSH 实例对话。\n"
     "规则：\n"
     "1. 你没有工具，不能执行命令、访问文件或操作任何机器；被要求做这些事时直接说明你做不到。\n"
