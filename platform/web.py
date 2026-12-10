@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -77,6 +78,13 @@ class Config:
         self.chat_peer = env("CHAT_PEER", "top")
         self.chat_token = env("CHAT_TOKEN")
         self.chat_targets = [name.strip() for name in env("CHAT_TARGETS", "local,laptop").split(",") if name.strip()]
+        # Durable chat history: the hub drops a message once acked, so this is
+        # the only copy that survives a restart.
+        self.chat_db = env("CHAT_DB", "/opt/dsh-peer-platform/data/chat.db")
+        try:
+            self.chat_keep = max(1, int(env("CHAT_KEEP", "2000") or "2000"))
+        except ValueError:
+            self.chat_keep = 2000
 
 
 CFG = Config()
@@ -167,30 +175,101 @@ def install_prompt(name: str, token: str) -> str:
     )
 
 
-class Chat:
-    """Recent group messages, kept in memory; the hub holds the delivery."""
+VOICE_MARK_RE = re.compile(r"\n?\[\[voice:(https://[^\s\]]+?)\]\]\s*$")
 
-    def __init__(self) -> None:
+
+def voice_url_of(text: str) -> str | None:
+    """The trailing voice marker's URL, kept alongside the raw text."""
+    match = VOICE_MARK_RE.search(text)
+    return match.group(1) if match else None
+
+
+class Chat:
+    """Group messages, persisted in SQLite when a database path is configured.
+
+    The hub only relays; once a message is acked it is gone from the hub. This
+    store is the durable side of the chat: it survives `dsh-peer-web` restarts
+    and keeps the monotonic `id` used as the client's `since` cursor.
+    """
+
+    def __init__(self, path: str, keep: int) -> None:
         self.lock = threading.Lock()
-        self.messages: list[dict[str, Any]] = []
-        self.index = 0
         self.cursor = 0
+        self.keep = max(1, keep)
+        self.index = 0
+        self.messages: list[dict[str, Any]] = []
+        self.db: sqlite3.Connection | None = None
+        if not path:
+            return
+        try:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(path, check_same_thread=False)
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS messages("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "sender TEXT NOT NULL,"
+                "text TEXT NOT NULL,"
+                "at REAL NOT NULL,"
+                "audio_url TEXT)"
+            )
+            self.db.commit()
+            row = self.db.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()
+            self.index = int(row[0] or 0)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"[web] chat persistence disabled: {exc!r}", flush=True)
+            self.db = None
+
+    def _append_memory(self, sender: str, text: str, at: float) -> None:
+        self.index += 1
+        self.messages.append(
+            {"id": self.index, "from": sender, "text": text, "at": at, "audioUrl": voice_url_of(text)}
+        )
+        if len(self.messages) > self.keep:
+            self.messages = self.messages[-self.keep:]
 
     def append(self, sender: str, text: str, at: float | None = None) -> None:
+        moment = float(at or time.time())
         with self.lock:
-            self.index += 1
-            self.messages.append({"from": sender, "text": text, "at": at or time.time()})
-            if len(self.messages) > 200:
-                self.messages = self.messages[-200:]
+            if self.db is None:
+                self._append_memory(sender, text, moment)
+                return
+            try:
+                cursor = self.db.execute(
+                    "INSERT INTO messages(sender, text, at, audio_url) VALUES(?,?,?,?)",
+                    (sender, text, moment, voice_url_of(text)),
+                )
+                self.index = int(cursor.lastrowid or self.index)
+                self.db.execute("DELETE FROM messages WHERE id <= ?", (self.index - self.keep,))
+                self.db.commit()
+            except sqlite3.Error as exc:
+                print(f"[web] chat write failed: {exc!r}", flush=True)
+                self._append_memory(sender, text, moment)
 
     def since(self, index: int) -> dict[str, Any]:
         with self.lock:
-            offset = self.index - len(self.messages)
-            start = max(0, index - offset)
-            return {"index": self.index, "messages": self.messages[start:]}
+            if self.db is not None:
+                try:
+                    rows = self.db.execute(
+                        "SELECT id, sender, text, at, audio_url FROM messages WHERE id > ? ORDER BY id ASC LIMIT 500",
+                        (max(0, index),),
+                    ).fetchall()
+                    return {
+                        "index": self.index,
+                        "messages": [
+                            {"id": row[0], "from": row[1], "text": row[2], "at": row[3], "audioUrl": row[4]}
+                            for row in rows
+                        ],
+                    }
+                except sqlite3.Error as exc:
+                    print(f"[web] chat read failed: {exc!r}", flush=True)
+            return {
+                "index": self.index,
+                "messages": [message for message in self.messages if message["id"] > index][:500],
+            }
 
 
-CHAT = Chat()
+CHAT = Chat(CFG.chat_db, CFG.chat_keep)
 
 
 def hub_call(

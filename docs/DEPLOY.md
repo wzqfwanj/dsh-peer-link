@@ -140,3 +140,15 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
 - **不要**给 `hub.wkeeli.cn` 加 SSO / Basic Auth / forward_auth：对端是机器，鉴权走 Bearer。
 - **不要**把 8765 暴露到公网，也不要给它开安全组。
 - **不要**给这个域名开 CDN 代理：HTTP-01 验证需要直连。
+
+
+## 聊天记录持久化（web.py）
+
+- 聊天历史存在 SQLite：`CHAT_DB`（默认 `/opt/dsh-peer-platform/data/chat.db`），启动时载入并接续自增 id，重启不丢。
+- 保留条数：`CHAT_KEEP`（默认 2000），每次写入后裁剪更早的行。
+- `/api/chat?since=<id>` 行为不变：返回 id 大于 since 的消息（最多 500 条）+ 当前最大 id。
+- 消息字段：`id / from / text / at / audioUrl`；正文里的 `[[voice:URL]]` 标记原样保留，`audioUrl` 是解析出的语音地址。
+- 目录权限：`/opt/dsh-peer-platform/data` 归 `root:dsh-peer`（0770），systemd 通过 drop-in
+  `/etc/systemd/system/dsh-peer-web.service.d/data.conf` 的 `ReadWritePaths=` 放行（主 unit 是 ProtectSystem=strict）。
+- 边界：hub 自己的队列仍是内存 + ack 即丢；持久化只保证"已经被 web 收下并写入"的消息，hub 重启不影响这份历史。
+- 前端：打开页面时把首次载入的最大 index 记为基线，历史语音不自动播，悬停气泡显示小喇叭、点气泡可播；之后新到达的语音才自动播。

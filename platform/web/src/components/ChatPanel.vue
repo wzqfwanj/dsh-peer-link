@@ -30,6 +30,8 @@ const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
 const seen = new Set();
 const audioEls = new Map();
 let timer = null;
+// Voices that existed before this page opened are history: no autoplay.
+let baselineSet = false;
 
 function scrollDown() {
   nextTick(() => {
@@ -68,9 +70,10 @@ function refreshSets() {
   manual.value = new Set(manual.value);
 }
 
-/** A tiny button appears only after autoplay was refused or failed, or after a manual start. */
-function showButton(message) {
+/** A tiny speaker: hover-revealed for history, persistent once a start was needed. */
+function showSpeaker(message) {
   if (!message.voice) return false;
+  if (message.historical) return true;
   return manual.value.has(message.key) || blocked.value.has(message.key) || failed.value.has(message.key);
 }
 
@@ -80,14 +83,17 @@ async function pull() {
     if (!response.ok) return;
     const payload = await response.json();
     const incoming = payload.messages || [];
+    const firstLoad = !baselineSet;
+    baselineSet = true;
     let added = false;
     for (const message of incoming) {
       const key = `${message.from}|${message.at}|${message.text}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const { body, voice } = splitVoice(String(message.text ?? ""));
-      messages.value.push({ key, from: message.from, at: message.at, body, voice });
-      if (voice) queue.value.push(key);
+      const historical = firstLoad;
+      messages.value.push({ key, from: message.from, at: message.at, body, voice, historical });
+      if (voice && !historical) queue.value.push(key);
       added = true;
     }
     if (Array.isArray(payload.targets)) targets.value = payload.targets;
@@ -229,7 +235,11 @@ onBeforeUnmount(() => {
       >
         <div class="bubbleWrap">
           <span class="who">{{ message.from }}</span>
-          <div class="bubble">{{ message.body }}</div>
+          <div
+            class="bubble"
+            :class="{ clickable: message.voice }"
+            @click="message.voice && playNow(message)"
+          >{{ message.body }}</div>
           <audio
             v-if="message.voice"
             :ref="(element) => setAudio(message.key, element)"
@@ -240,12 +250,14 @@ onBeforeUnmount(() => {
             @error="onError(message)"
           ></audio>
           <button
-            v-if="showButton(message)"
-            class="playBtn"
+            v-if="showSpeaker(message)"
+            class="speaker"
+            :class="{ always: !message.historical }"
             type="button"
-            @click="playNow(message)"
+            :title="playingKey === message.key ? '播放中' : '播放语音'"
+            @click.stop="playNow(message)"
           >
-            {{ playingKey === message.key ? "⏸" : "▶ 语音" }}
+            {{ playingKey === message.key ? "⏸" : "🔊" }}
           </button>
         </div>
       </div>
@@ -364,20 +376,31 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.playBtn {
+.bubble.clickable {
+  cursor: pointer;
+}
+
+.speaker {
   margin-top: 2px;
-  padding: 2px 8px;
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 20px;
   cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
 }
 
-.playBtn:hover {
+.msg:hover .speaker,
+.speaker.always {
+  opacity: 1;
+}
+
+.speaker:hover {
   color: var(--fg);
   background: var(--hover);
 }
