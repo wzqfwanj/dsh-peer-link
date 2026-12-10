@@ -15,6 +15,7 @@ const threads = reactive({});
 const playing = ref("");
 const error = ref("");
 const list = ref(null);
+const uploading = ref(false);
 const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
 
 /** key -> <audio>; keys are channel-scoped so channels never share a player. */
@@ -77,6 +78,36 @@ function splitVoice(text) {
   return { body, voice };
 }
 
+const IMAGE_RE = /\[\[image:(https?:\/\/[^\s\]]+?)\]\]/g;
+const IMAGE_ORIGIN_ALLOW = new Set(["hub.wkeeli.cn"]);
+
+/** Only same-hub /api/images URLs are rendered, so a peer cannot plant a tracker. */
+function safeImageUrl(raw) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:") return "";
+    if (url.origin !== location.origin && !IMAGE_ORIGIN_ALLOW.has(url.hostname)) return "";
+    if (!url.pathname.startsWith("/api/images/")) return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+/** Split [[image:URL]] markers from the body; markers are always hidden. */
+function splitImages(text) {
+  const images = [];
+  const body = text
+    .replace(IMAGE_RE, (_match, raw) => {
+      const safe = safeImageUrl(raw);
+      if (safe) images.push(safe);
+      return "";
+    })
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return { body, images };
+}
+
 function refreshSets() {
   blocked.value = new Set(blocked.value);
   failed.value = new Set(failed.value);
@@ -99,13 +130,15 @@ function appendMessage(target, channel, message, historical) {
   if (target.seen.has(key)) return false;
   target.seen.add(key);
   const { body, voice } = splitVoice(String(message.text ?? ""));
+  const { body: text, images } = splitImages(body);
   target.messages.push({
     key,
     channel,
     from: message.from,
     at: message.at,
-    body,
+    body: text,
     voice,
+    images,
     historical,
   });
   if (voice && !historical && channel === active.value) queue.value.push(key);
@@ -252,6 +285,57 @@ function unlockOnGesture() {
   pump();
 }
 
+async function uploadImage(file) {
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+    error.value = "仅支持 png/jpeg/webp/gif";
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    error.value = "图片不能超过 5MB";
+    return;
+  }
+  uploading.value = true;
+  error.value = "";
+  try {
+    const data = new FormData();
+    data.append("file", file, file.name || "image.png");
+    const response = await fetch("api/images", { method: "POST", body: data });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      error.value = payload.error || `图片上传失败（${response.status}）`;
+      return;
+    }
+    const absolute = new URL(payload.url, location.origin).href;
+    const draft = thread.value.draft.trim();
+    thread.value.draft = `${draft ? draft + " " : ""}[[image:${absolute}]]`;
+  } catch (failure) {
+    error.value = `图片上传失败：${failure?.message || failure}`;
+  } finally {
+    uploading.value = false;
+  }
+}
+
+function onPickImage(event) {
+  const file = event.target.files?.[0];
+  if (event.target) event.target.value = "";
+  if (file) uploadImage(file);
+}
+
+function onPaste(event) {
+  const items = event.clipboardData?.items || [];
+  for (const item of items) {
+    if (item.type && item.type.startsWith("image/")) {
+      const file = item.getAsFile();
+      if (file) {
+        event.preventDefault();
+        uploadImage(file);
+        return;
+      }
+    }
+  }
+}
+
 async function send() {
   const draft = thread.value.draft.trim();
   if (!draft) return;
@@ -328,7 +412,20 @@ onBeforeUnmount(() => {
             class="bubble"
             :class="{ clickable: message.voice }"
             @click="message.voice && playNow(message)"
-          >{{ message.body }}</div>
+          >
+            <template v-if="message.body">{{ message.body }}</template>
+            <a
+              v-for="(image, index) in message.images"
+              :key="index"
+              class="imageLink"
+              :href="image"
+              target="_blank"
+              rel="noreferrer"
+              @click.stop
+            >
+              <img class="chatImage" :src="image" alt="图片" loading="lazy" />
+            </a>
+          </div>
           <audio
             v-if="message.voice"
             :ref="(element) => setAudio(message.key, element)"
@@ -354,7 +451,17 @@ onBeforeUnmount(() => {
 
     <p v-if="error" class="error">{{ error }}</p>
 
-    <form class="row" @submit.prevent="send">
+    <form class="row" @submit.prevent="send" @paste="onPaste">
+      <label class="btn iconBtn" :class="{ disabled: uploading }" title="发送图片">
+        {{ uploading ? "上传中" : "图片" }}
+        <input
+          class="fileInput"
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          :disabled="uploading"
+          @change="onPickImage"
+        />
+      </label>
       <input
         v-model="thread.draft"
         class="input"
@@ -531,6 +638,43 @@ onBeforeUnmount(() => {
 
 .bubble.clickable {
   cursor: pointer;
+}
+
+.imageLink {
+  display: block;
+}
+
+.chatImage {
+  display: block;
+  max-height: 240px;
+  max-width: 100%;
+  margin-top: 6px;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+
+.fileInput {
+  display: none;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  color: var(--muted);
+  border-color: var(--line);
+  cursor: pointer;
+}
+
+.iconBtn:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+.iconBtn.disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .voiceAudio {

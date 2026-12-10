@@ -50,6 +50,12 @@ registers a prompt section that tells the model to answer only with substance.
     limits:
       maxHop: 6
       maxBytes: 32768
+    # Inbound [[image:URL]] markers become image attachments when the download
+    # passes these guards. Anything else stays a text link.
+    imageHosts: [hub.wkeeli.cn]
+    maxImageBytes: 5242880
+    imageTimeoutMs: 10000
+    imageMaxCount: 3
 ```
 
 `peers.<id>.sessionId` is the Session that receives that peer's messages. Leave it
@@ -73,6 +79,19 @@ The token is resolved in this order: `token`, `tokenFile`, `$PEER_HUB_TOKEN`
 State lives in `<stateDir>/state.json` (cursor, dedupe ids, thread hops) and
 `<stateDir>/peer-link.log` (one JSON line per event). `stateDir` defaults to
 `$DSH_HOME/peer-link`.
+
+## Images
+
+A peer may append `[[image:https://...]]` markers to a message. Before the prompt
+is injected, the link downloads each marker (at most `imageMaxCount`), checks the
+URL against `imageHosts`, refuses private/localhost targets and cross-host
+redirects, enforces `maxImageBytes` and `imageTimeoutMs`, sniffs the bytes for
+png/jpeg/webp/gif, and then attaches them as `image` content parts ahead of the
+text. The text keeps a note that the images came from that peer.
+
+Any failure (off-host URL, oversized, unsupported type, HTTP error) leaves the
+marker in the text, so the model still sees a plain link and the message is not
+lost. `imageHosts` defaults to `[hub.wkeeli.cn]`; add your own hub hosts there.
 
 ## Limits
 

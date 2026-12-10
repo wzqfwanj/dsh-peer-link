@@ -86,7 +86,6 @@ function normalize(raw) {
   const workspace = config.workspace && typeof config.workspace === 'object' ? config.workspace : {};
   const conversation = config.conversation && typeof config.conversation === 'object' ? config.conversation : {};
   const pollTimeoutMs = clampNumber(config.pollTimeoutMs, 1000, 120000, 25000);
-
   const cfg = {
     self,
     hubUrl,
@@ -106,6 +105,19 @@ function normalize(raw) {
     behavior: {
       sendMeta: behavior.sendMeta === true,
       section: behavior.section !== false,
+    },
+    // Inbound image attachments. A peer message may carry [[image:URL]] markers;
+    // the link downloads only whitelisted, public HTTPS images and hands them to
+    // the Session as image content parts.
+    images: {
+      hosts: Array.isArray(config.imageHosts)
+        ? config.imageHosts
+            .filter((host) => typeof host === 'string' && host.trim())
+            .map((host) => host.trim().toLowerCase())
+        : ['hub.wkeeli.cn'],
+      maxBytes: clampNumber(config.maxImageBytes, 1, 20 * 1024 * 1024, 5 * 1024 * 1024),
+      timeoutMs: clampNumber(config.imageTimeoutMs, 1000, 60000, 10000),
+      maxCount: clampNumber(config.imageMaxCount, 0, 8, 3),
     },
     // Tools a peer Session may additionally call. They only appear when their
     // own plugin enables them for that Session (session-comm does this with a
@@ -338,6 +350,143 @@ function createLink(ctx, cfg) {
     return `[peer:${message.from}]${meta} ${message.text}`;
   }
 
+  /** One image marker inside peer text: [[image:https://...]]. */
+  const IMAGE_MARK_RE = /\[\[image:(https?:\/\/[^\s\]]+?)\]\]/g;
+  const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+  /** Whether a hostname is inside the configured image allowlist. */
+  function hostAllowed(hostname, hosts) {
+    const host = hostname.toLowerCase();
+    return hosts.some((entry) => {
+      if (entry.startsWith('*.')) {
+        const suffix = entry.slice(1);
+        return host.endsWith(suffix) && host.length > suffix.length;
+      }
+      return host === entry;
+    });
+  }
+
+  /** Reject localhost, private, link-local and bare IP literals. */
+  function isPrivateHost(hostname) {
+    const host = hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+      return true;
+    }
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (!v4) return host.includes(':');
+    const parts = v4.slice(1).map(Number);
+    const [a, b] = parts;
+    if (parts.some((part) => part > 255)) return true;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+
+  /** Detect the media type from magic bytes; the URL's own claims are ignored. */
+  function sniffImageType(bytes) {
+    if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+    if (bytes.length >= 4 && bytes.toString('latin1', 0, 4) === 'GIF8') return 'image/gif';
+    if (
+      bytes.length >= 12 &&
+      bytes.toString('latin1', 0, 4) === 'RIFF' &&
+      bytes.toString('latin1', 8, 12) === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+    return '';
+  }
+
+  /** Download one allowlisted image with size, redirect and timeout guards. */
+  async function fetchImageBytes(url) {
+    let current = url;
+    for (let hop = 0; hop <= 2; hop += 1) {
+      let parsed;
+      try {
+        parsed = new URL(current);
+      } catch {
+        throw new Error('invalid-url');
+      }
+      if (parsed.protocol !== 'https:') throw new Error('not-https');
+      if (isPrivateHost(parsed.hostname)) throw new Error('private-host');
+      if (!hostAllowed(parsed.hostname, cfg.images.hosts)) throw new Error('host-not-allowed');
+      const response = await fetch(current, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(cfg.images.timeoutMs),
+        headers: { accept: 'image/png,image/jpeg,image/webp,image/gif' },
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) throw new Error('redirect-without-location');
+        current = new URL(location, current).href;
+        continue;
+      }
+      if (!response.ok) throw new Error(`http-${response.status}`);
+      const declared = Number(response.headers.get('content-length') || 0);
+      if (declared > cfg.images.maxBytes) throw new Error('too-large');
+      const chunks = [];
+      let total = 0;
+      if (response.body) {
+        for await (const chunk of response.body) {
+          total += chunk.length;
+          if (total > cfg.images.maxBytes) throw new Error('too-large');
+          chunks.push(Buffer.from(chunk));
+        }
+      } else {
+        const buffer = Buffer.from(await response.arrayBuffer());
+        total = buffer.length;
+        if (total > cfg.images.maxBytes) throw new Error('too-large');
+        chunks.push(buffer);
+      }
+      const bytes = Buffer.concat(chunks);
+      const mediaType = sniffImageType(bytes);
+      if (!mediaType || !IMAGE_TYPES.has(mediaType)) throw new Error('unsupported-type');
+      return { mediaType, data: bytes.toString('base64') };
+    }
+    throw new Error('too-many-redirects');
+  }
+
+  /**
+   * Turn the [[image:URL]] markers of one peer message into image content parts.
+   * A failed download leaves the marker in the text, so the model still sees a link.
+   */
+  async function inboundImages(message) {
+    const original = String(message.text ?? '');
+    if (!cfg.images.maxCount) return { text: original, parts: [] };
+    const urls = [...original.matchAll(IMAGE_MARK_RE)].map((match) => match[1]).slice(0, cfg.images.maxCount);
+    if (!urls.length) return { text: original, parts: [] };
+    const parts = [];
+    for (const url of urls) {
+      try {
+        const image = await fetchImageBytes(url);
+        parts.push({
+          type: 'image',
+          mediaType: image.mediaType,
+          data: image.data,
+          name: `peer-${message.from}-${parts.length + 1}`,
+        });
+      } catch (failure) {
+        logLine('image-skip', {
+          id: message.id,
+          url: url.slice(0, 200),
+          reason: String(failure?.message ?? failure).slice(0, 120),
+        });
+      }
+    }
+    const text = parts.length
+      ? original.replace(IMAGE_MARK_RE, '').replace(/[ \t]{2,}/g, ' ').trim()
+      : original;
+    return { text, parts };
+  }
+
   /**
    * Deliver one envelope into its configured Session and ack it.
    * @param message - wire envelope from the hub.
@@ -403,7 +552,19 @@ function createLink(ctx, cfg) {
       }
     }
 
-    const text = frame(message);
+    const inbound = await inboundImages(message);
+    const framed = frame({ ...message, text: inbound.text });
+    const text = inbound.parts.length
+      ? `【来自 ${message.from} 的图片 ${inbound.parts.length} 张，已作为附件附在本条消息】\n${framed}`
+      : framed;
+    if (inbound.parts.length) {
+      logLine('image-attached', {
+        id: message.id,
+        from: message.from,
+        count: inbound.parts.length,
+        types: inbound.parts.map((part) => part.mediaType),
+      });
+    }
     const zone = timeZone();
     // Restrict before the first model step. The `agent/created` listener covers
     // agents created elsewhere, but this Session is resumed right here, so wait
@@ -422,7 +583,7 @@ function createLink(ctx, cfg) {
           requestId: `peer-${message.id}`.slice(0, 128),
           sessionId,
           mode: 'queue',
-          content: [{ type: 'text', text }],
+          content: [{ type: 'text', text }, ...inbound.parts],
           ...(zone ? { clientTimeZone: zone } : {}),
         },
         AbortSignal.timeout(cfg.requestTimeoutMs * 2),

@@ -22,6 +22,7 @@ HUB_URL            public hub URL used in the generated snippet (default https:/
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -53,6 +54,10 @@ CONTENT_TYPES = {
     ".json": "application/json; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".zip": "application/zip",
 }
@@ -85,6 +90,14 @@ class Config:
             self.chat_keep = max(1, int(env("CHAT_KEEP", "2000") or "2000"))
         except ValueError:
             self.chat_keep = 2000
+        # Chat images: bytes on local disk plus HMAC-signed read URLs so a peer's
+        # DSH can fetch them without the SSO cookie.
+        self.image_dir = Path(env("IMAGE_DIR", "/opt/dsh-peer-platform/data/images")).resolve()
+        self.image_secret = env("IMAGE_SIGN_SECRET")
+        try:
+            self.image_ttl = max(60, int(env("IMAGE_TTL_SECONDS", "604800") or "604800"))
+        except ValueError:
+            self.image_ttl = 604800
 
 
 CFG = Config()
@@ -176,12 +189,180 @@ def install_prompt(name: str, token: str) -> str:
 
 
 VOICE_MARK_RE = re.compile(r"\n?\[\[voice:(https://[^\s\]]+?)\]\]\s*$")
+IMAGE_MARK_RE = re.compile(r"\[\[image:(https?://[^\s\]]+?)\]\]")
+
+IMAGE_MAX_BYTES = 5 * 1024 * 1024
+IMAGE_MEDIA_EXT = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+}
+IMAGE_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|gif|webp)$")
 
 
 def voice_url_of(text: str) -> str | None:
     """The trailing voice marker's URL, kept alongside the raw text."""
     match = VOICE_MARK_RE.search(text)
     return match.group(1) if match else None
+
+
+def image_url_of(text: str) -> str | None:
+    """The first image marker's URL, kept alongside the raw text."""
+    match = IMAGE_MARK_RE.search(text)
+    return match.group(1) if match else None
+
+
+def image_media_type(data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def _png_size(data: bytes) -> tuple[int, int]:
+    if len(data) >= 24:
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    return 0, 0
+
+
+def _gif_size(data: bytes) -> tuple[int, int]:
+    if len(data) >= 10:
+        return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+    return 0, 0
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int]:
+    index = 2
+    while index + 9 < len(data):
+        if data[index] != 0xFF:
+            index += 1
+            continue
+        marker = data[index + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            index += 2
+            continue
+        length = int.from_bytes(data[index + 2:index + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            height = int.from_bytes(data[index + 5:index + 7], "big")
+            width = int.from_bytes(data[index + 7:index + 9], "big")
+            return width, height
+        if length < 2:
+            break
+        index += 2 + length
+    return 0, 0
+
+
+def _webp_size(data: bytes) -> tuple[int, int]:
+    if len(data) >= 30 and data[12:16] == b"VP8X":
+        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+    return 0, 0
+
+
+def image_dimensions(data: bytes, media: str) -> tuple[int, int]:
+    if media == "image/png":
+        return _png_size(data)
+    if media == "image/gif":
+        return _gif_size(data)
+    if media == "image/jpeg":
+        return _jpeg_size(data)
+    if media == "image/webp":
+        return _webp_size(data)
+    return 0, 0
+
+
+def _strip_jpeg(data: bytes) -> bytes:
+    if not data.startswith(b"\xff\xd8"):
+        return data
+    out = bytearray(b"\xff\xd8")
+    index = 2
+    while index + 4 <= len(data):
+        if data[index] != 0xFF:
+            break
+        marker = data[index + 1]
+        if marker == 0xDA:  # start of scan: the compressed payload is copied verbatim
+            out += data[index:]
+            return bytes(out)
+        length = int.from_bytes(data[index + 2:index + 4], "big")
+        if length < 2 or index + 2 + length > len(data):
+            break
+        if marker not in (0xE1, 0xED):  # drop APP1 (EXIF/XMP) and APP13 (IPTC)
+            out += data[index:index + 2 + length]
+        index += 2 + length
+    return bytes(out)
+
+
+def _strip_png(data: bytes) -> bytes:
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return data
+    out = bytearray(data[:8])
+    index = 8
+    while index + 8 <= len(data):
+        length = int.from_bytes(data[index:index + 4], "big")
+        ctype = data[index + 4:index + 8]
+        chunk = data[index:index + 12 + length]
+        if ctype not in (b"eXIf", b"tEXt", b"iTXt", b"zTXt"):
+            out += chunk
+        if ctype == b"IEND":
+            break
+        index += 12 + length
+    return bytes(out)
+
+
+def _strip_webp(data: bytes) -> bytes:
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return data
+    out = bytearray(b"RIFF\x00\x00\x00\x00WEBP")
+    index = 12
+    while index + 8 <= len(data):
+        fourcc = data[index:index + 4]
+        size = int.from_bytes(data[index + 4:index + 8], "little")
+        padded = index + 8 + size + (size & 1)
+        chunk = data[index:padded]
+        if fourcc not in (b"EXIF", b"XMP "):
+            out += chunk
+        index = padded
+    out[4:8] = (len(out) - 8).to_bytes(4, "little")
+    return bytes(out)
+
+
+def strip_image_metadata(data: bytes, media: str) -> bytes:
+    try:
+        if media == "image/jpeg":
+            return _strip_jpeg(data)
+        if media == "image/png":
+            return _strip_png(data)
+        if media == "image/webp":
+            return _strip_webp(data)
+    except (IndexError, ValueError):
+        return data
+    return data
+
+
+def parse_multipart_file(body: bytes, content_type: str) -> bytes | None:
+    match = re.search(r'boundary="?([^";]+)"?', content_type or "")
+    if not match:
+        return None
+    boundary = b"--" + match.group(1).encode("latin-1")
+    for part in body.split(boundary):
+        if b"\r\n\r\n" not in part:
+            continue
+        head, payload = part.split(b"\r\n\r\n", 1)
+        if b"filename=" not in head.lower():
+            continue
+        return payload
+    return None
+
+
+def image_signature(name: str, exp: int) -> str:
+    if not CFG.image_secret:
+        return ""
+    return hmac.new(CFG.image_secret.encode("utf-8"), f"{name}.{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 class Chat:
@@ -213,10 +394,14 @@ class Chat:
                 "text TEXT NOT NULL,"
                 "at REAL NOT NULL,"
                 "audio_url TEXT,"
+                "image_url TEXT,"
                 "channel TEXT NOT NULL DEFAULT 'all')"
             )
             self.db.commit()
             columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
+            if "image_url" not in columns:
+                self.db.execute("ALTER TABLE messages ADD COLUMN image_url TEXT")
+                self.db.commit()
             if "channel" not in columns:
                 # Legacy rows: a peer's own messages go to that peer's channel;
                 # anything sent by the page (no recorded target) falls back to 'all'.
@@ -238,6 +423,7 @@ class Chat:
                 "text": text,
                 "at": at,
                 "audioUrl": voice_url_of(text),
+                "imageUrl": image_url_of(text),
                 "channel": channel,
             }
         )
@@ -252,8 +438,8 @@ class Chat:
                 return
             try:
                 cursor = self.db.execute(
-                    "INSERT INTO messages(sender, text, at, audio_url, channel) VALUES(?,?,?,?,?)",
-                    (sender, text, moment, voice_url_of(text), channel),
+                    "INSERT INTO messages(sender, text, at, audio_url, image_url, channel) VALUES(?,?,?,?,?,?)",
+                    (sender, text, moment, voice_url_of(text), image_url_of(text), channel),
                 )
                 self.index = int(cursor.lastrowid or self.index)
                 self.db.execute("DELETE FROM messages WHERE id <= ?", (self.index - self.keep,))
@@ -268,7 +454,7 @@ class Chat:
             if self.db is not None:
                 try:
                     rows = self.db.execute(
-                        "SELECT id, sender, text, at, audio_url, channel FROM messages"
+                        "SELECT id, sender, text, at, audio_url, image_url, channel FROM messages"
                         " WHERE channel = ? AND id > ? ORDER BY id ASC LIMIT 500",
                         (channel, index),
                     ).fetchall()
@@ -282,7 +468,8 @@ class Chat:
                                 "text": row[2],
                                 "at": row[3],
                                 "audioUrl": row[4],
-                                "channel": row[5],
+                                "imageUrl": row[5],
+                                "channel": row[6],
                             }
                             for row in rows
                         ],
@@ -468,6 +655,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/favicon.ico":
                 self._send(204, b"", "image/x-icon")
                 return
+            # Image reads authenticate with the HMAC signature in the URL, not the
+            # page's SSO/Basic auth: a peer's DSH fetches them without a browser.
+            if path.startswith("/api/images/"):
+                self._serve_image(path)
+                return
             if not self._require_auth():
                 return
             if path == "/api/chat":
@@ -495,6 +687,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require_auth():
                 return
             path = self.path.split("?", 1)[0]
+            if path == "/api/images":
+                self._handle_image_upload()
+                return
             if path == "/api/chat":
                 length = int(self.headers.get("Content-Length") or 0)
                 if length <= 0 or length > MAX_BODY_BYTES:
@@ -594,6 +789,81 @@ class Handler(BaseHTTPRequestHandler):
             return
         extra = {"Content-Disposition": f'attachment; filename="{filename}"'} if filename else None
         self._send(200, data, CONTENT_TYPES.get(suffix, "application/octet-stream"), extra)
+
+    def _handle_image_upload(self) -> None:
+        """Accept one multipart image, strip metadata, persist and sign its URL."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > IMAGE_MAX_BYTES + 65536:
+            self._json(413, {"error": "图片太大（上限 5MB）"})
+            return
+        body = self.rfile.read(length)
+        file_bytes = parse_multipart_file(body, self.headers.get("Content-Type", ""))
+        if not file_bytes:
+            self._json(400, {"error": "缺少图片文件"})
+            return
+        media = image_media_type(file_bytes)
+        if not media:
+            self._json(415, {"error": "仅支持 png/jpeg/webp/gif"})
+            return
+        if not CFG.image_secret:
+            self._json(503, {"error": "图片服务未配置签名密钥"})
+            return
+        cleaned = strip_image_metadata(file_bytes, media)
+        if len(cleaned) > IMAGE_MAX_BYTES:
+            self._json(413, {"error": "图片太大（上限 5MB）"})
+            return
+        name = secrets.token_hex(16) + "." + IMAGE_MEDIA_EXT[media]
+        try:
+            CFG.image_dir.mkdir(parents=True, exist_ok=True)
+            (CFG.image_dir / name).write_bytes(cleaned)
+        except OSError as exc:
+            print(f"[web] image write failed: {exc!r}", flush=True)
+            self._json(500, {"error": "图片保存失败"})
+            return
+        width, height = image_dimensions(cleaned, media)
+        exp = int(time.time()) + CFG.image_ttl
+        signature = image_signature(name, exp)
+        self._json(
+            200,
+            {
+                "id": name.rsplit(".", 1)[0],
+                "url": f"/api/images/{name}?exp={exp}&sig={signature}",
+                "width": width,
+                "height": height,
+                "mediaType": media,
+                "bytes": len(cleaned),
+            },
+        )
+
+    def _serve_image(self, path: str) -> None:
+        """Serve one signed image; unsigned or expired URLs are refused."""
+        query = parse_qs(urlparse(self.path).query)
+        name = path.rsplit("/", 1)[-1]
+        try:
+            exp = int(query.get("exp", ["0"])[0])
+        except ValueError:
+            exp = 0
+        signature = (query.get("sig", [""])[0] or "").strip()
+        if not IMAGE_NAME_RE.match(name) or not CFG.image_secret:
+            self._json(403, {"error": "forbidden"})
+            return
+        if exp < int(time.time()):
+            self._json(403, {"error": "expired"})
+            return
+        if not signature or not hmac.compare_digest(image_signature(name, exp), signature):
+            self._json(403, {"error": "forbidden"})
+            return
+        target = (CFG.image_dir / name).resolve()
+        try:
+            target.relative_to(CFG.image_dir)
+        except ValueError:
+            self._json(403, {"error": "forbidden"})
+            return
+        if not target.is_file():
+            self._json(404, {"error": "not found"})
+            return
+        media = CONTENT_TYPES.get("." + name.rsplit(".", 1)[-1], "application/octet-stream")
+        self._send(200, target.read_bytes(), media, {"Cache-Control": "private, max-age=3600"})
 
 
 def main() -> int:

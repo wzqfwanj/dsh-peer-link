@@ -166,3 +166,20 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
 - 前端：顶部通道页签「全部 / local / laptop」（由 `targets` 生成），每个通道独立消息列表、独立 since、独立草稿；
   切换通道即重新载入该通道历史（不自动播放）；只有当前通道的新到达语音会自动播，历史语音悬停显示 🔊、点气泡可播。
 - 广播只进 `all` 通道，不会同时出现在子通道里。
+
+
+## 聊天图片（web.py + ChatPanel.vue + peer-link 插件）
+
+- 上传：`POST /api/images`（multipart，字段名 file），≤5MB，仅 png/jpeg/webp/gif，按魔数校验；
+  会剥掉元数据（JPEG APP1/APP13、PNG eXIf/tEXt、WebP EXIF/XMP），存 `/opt/dsh-peer-platform/data/images/<id>.<ext>`。
+- 读取：`GET /api/images/<file>?exp=<ts>&sig=<hmac>`；签名 = HMAC-SHA256(`<file>.<exp>`, `IMAGE_SIGN_SECRET`)。
+  无签名/过期/签名不符 → 403；文件名必须匹配 `^[0-9a-f]{32}\.(png|jpg|gif|webp)$`。
+- 环境变量（/etc/dsh-peer-platform/web.env）：`IMAGE_DIR`、`IMAGE_SIGN_SECRET`（必填，否则图片服务 503）、`IMAGE_TTL_SECONDS`（默认 604800 = 7 天）。
+- Caddy：`hub.wkeeli.cn` 的 `@hub_sso` 增加 `not path ... /api/images/*`，让对端 DSH 不带 SSO Cookie 也能取图；
+  签名校验在应用内完成。改动前备份 Caddyfile，`caddy validate` 后 reload。
+- 前端：输入框旁「图片」按钮 + 粘贴图片；上传成功后把 `[[image:<签名URL>]]` 追加到当前通道草稿，
+  气泡内渲染 `<img>`（max-height 240px，点击新窗口打开）；仍按通道隔离，历史/新消息一致。
+- 插件：peer 消息里的 `[[image:URL]]` 会被下载并作为 image content part 注入会话；白名单默认 `hub.wkeeli.cn`，
+  配置项 `imageHosts` / `maxImageBytes`（默认 5MB）/ `imageTimeoutMs`（默认 10s）/ `imageMaxCount`（默认 3）；
+  下载失败保留链接、降级为纯文本。禁私网/localhost、禁跨主机重定向、按魔数判类型。
+- 已知边界：签名 URL 有有效期（默认 7 天），过期后旧消息里的图片链接会 403；图片正文仍保留在消息里。
