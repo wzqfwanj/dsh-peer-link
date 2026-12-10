@@ -15,7 +15,6 @@ const threads = reactive({});
 const playing = ref("");
 const error = ref("");
 const list = ref(null);
-const uploading = ref(false);
 const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
 
 /** key -> <audio>; keys are channel-scoped so channels never share a player. */
@@ -44,6 +43,10 @@ function ensureThread(channel) {
       draft: "",
       seen: new Set(),
       audioSince: 0,
+      // images attached to the draft, in upload order
+      images: [],
+      // number of in-flight uploads (placeholders in the tray)
+      uploads: 0,
     };
   }
   return threads[channel];
@@ -327,7 +330,12 @@ function unlockOnGesture() {
   pump();
 }
 
+/** Max images attached to one outgoing message. */
+const MAX_DRAFT_IMAGES = 4;
+
+/** Upload one image into the active thread's attachment tray. */
 async function uploadImage(file) {
+  const target = thread.value;
   if (!file) return;
   if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
     error.value = "仅支持 png/jpeg/webp/gif";
@@ -337,7 +345,11 @@ async function uploadImage(file) {
     error.value = "图片不能超过 5MB";
     return;
   }
-  uploading.value = true;
+  if (target.images.length + target.uploads >= MAX_DRAFT_IMAGES) {
+    error.value = `一条消息最多 ${MAX_DRAFT_IMAGES} 张图片`;
+    return;
+  }
+  target.uploads += 1;
   error.value = "";
   try {
     const data = new FormData();
@@ -348,53 +360,65 @@ async function uploadImage(file) {
       error.value = payload.error || `图片上传失败（${response.status}）`;
       return;
     }
-    const absolute = new URL(payload.url, location.origin).href;
-    const draft = thread.value.draft.trim();
-    thread.value.draft = `${draft ? draft + " " : ""}[[image:${absolute}]]`;
+    if (target.images.length < MAX_DRAFT_IMAGES) {
+      target.images.push({
+        url: new URL(payload.url, location.origin).href,
+        name: file.name || "图片",
+      });
+    }
   } catch (failure) {
     error.value = `图片上传失败：${failure?.message || failure}`;
   } finally {
-    uploading.value = false;
+    target.uploads = Math.max(0, target.uploads - 1);
   }
 }
 
+function removeImage(index) {
+  thread.value.images.splice(index, 1);
+}
+
 function onPickImage(event) {
-  const file = event.target.files?.[0];
+  const files = Array.from(event.target.files || []);
   if (event.target) event.target.value = "";
-  if (file) uploadImage(file);
+  for (const file of files) uploadImage(file);
 }
 
 function onPaste(event) {
-  const items = event.clipboardData?.items || [];
-  for (const item of items) {
+  const files = [];
+  for (const item of event.clipboardData?.items || []) {
     if (item.type && item.type.startsWith("image/")) {
       const file = item.getAsFile();
-      if (file) {
-        event.preventDefault();
-        uploadImage(file);
-        return;
-      }
+      if (file) files.push(file);
     }
+  }
+  if (files.length) {
+    event.preventDefault();
+    for (const file of files) uploadImage(file);
   }
 }
 
 async function send() {
-  const draft = thread.value.draft.trim();
-  if (!draft) return;
+  const target = thread.value;
+  const draft = target.draft.trim();
+  // One message carries the text and every attached image together.
+  const markers = target.images.map((image) => `[[image:${image.url}]]`).join(" ");
+  const text = [draft, markers].filter(Boolean).join(" ");
+  if (!text) return;
   error.value = "";
   const channel = active.value;
   try {
     const response = await fetch("api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: draft, ...(channel !== "all" ? { target: channel } : {}) }),
+      body: JSON.stringify({ text, ...(channel !== "all" ? { target: channel } : {}) }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       error.value = payload.error || `发送失败（${response.status}）`;
       return;
     }
-    thread.value.draft = "";
+    target.draft = "";
+    target.images = [];
     await pollChannel(channel);
     scrollDown();
   } catch (failure) {
@@ -493,14 +517,30 @@ onBeforeUnmount(() => {
 
     <p v-if="error" class="error">{{ error }}</p>
 
+    <div v-if="thread.images.length || thread.uploads" class="attachRow">
+      <div v-for="(image, index) in thread.images" :key="image.url" class="chip">
+        <img class="chipImg" :src="image.url" :alt="image.name" />
+        <button
+          class="chipRemove"
+          type="button"
+          :title="`移除第 ${index + 1} 张图片`"
+          @click="removeImage(index)"
+        >
+          ×
+        </button>
+      </div>
+      <div v-for="n in thread.uploads" :key="`upload-${n}`" class="chip chipLoading">上传中…</div>
+    </div>
+
     <form class="row" @submit.prevent="send" @paste="onPaste">
-      <label class="btn iconBtn" :class="{ disabled: uploading }" title="发送图片">
-        {{ uploading ? "上传中" : "图片" }}
+      <label class="btn iconBtn" :class="{ disabled: thread.uploads > 0 }" title="发送图片（最多 4 张）">
+        {{ thread.uploads > 0 ? "上传中" : "图片" }}
         <input
           class="fileInput"
           type="file"
           accept="image/png,image/jpeg,image/webp,image/gif"
-          :disabled="uploading"
+          multiple
+          :disabled="thread.uploads > 0"
           @change="onPickImage"
         />
       </label>
@@ -511,7 +551,9 @@ onBeforeUnmount(() => {
         maxlength="4000"
         :placeholder="active === 'all' ? '说点什么，发给全部节点' : `说点什么，只发给 ${active}`"
       />
-      <button class="btn" type="submit" :disabled="!thread.draft.trim()">发送</button>
+      <button class="btn" type="submit" :disabled="!thread.draft.trim() && thread.images.length === 0">
+        发送
+      </button>
     </form>
     <p class="hint">当前通道：{{ active === "all" ? "全部（群发）" : active }}；各通道历史互相隔离。</p>
   </div>
@@ -697,6 +739,57 @@ onBeforeUnmount(() => {
 
 .fileInput {
   display: none;
+}
+
+.attachRow {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 4px 8px;
+}
+
+.chip {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--hover);
+}
+
+.chipImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chipRemove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.chipLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .iconBtn {
