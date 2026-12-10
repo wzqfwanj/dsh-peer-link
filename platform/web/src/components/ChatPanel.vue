@@ -71,10 +71,17 @@ onBeforeUnmount(() => {
 <template>
   <div class="chat">
     <div ref="list" class="list">
-      <p v-if="messages.length === 0" class="empty">还没有消息。发一句，三个 peer 都会收到。</p>
-      <div v-for="(message, index) in messages" :key="index" class="msg" :class="{ mine: message.from === 'web' }">
-        <span class="who">{{ message.from === "top" ? "我（top）" : message.from }}</span>
-        <span class="text">{{ message.text }}</span>
+      <p v-if="messages.length === 0" class="empty">还没有消息。发一句，群里的节点都会收到。</p>
+      <div
+        v-for="(message, index) in messages"
+        :key="index"
+        class="msg"
+        :class="{ mine: message.from === 'top' }"
+      >
+        <div class="bubbleWrap">
+          <span class="who">{{ message.from }}</span>
+          <div class="bubble">{{ message.text }}</div>
+        </div>
       </div>
     </div>
 
@@ -99,11 +106,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .list {
-  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 420px;
   overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 12px;
+  padding: 12px 4px;
 }
 
 .empty {
@@ -112,40 +120,45 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.hint {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .msg {
   display: flex;
-  gap: 10px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  line-height: 1.6;
+  justify-content: flex-start;
 }
 
-.msg:last-child {
-  border-bottom: none;
+.msg.mine {
+  justify-content: flex-end;
+}
+
+.bubbleWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 78%;
+  align-items: flex-start;
+}
+
+.msg.mine .bubbleWrap {
+  align-items: flex-end;
 }
 
 .who {
-  flex: none;
-  min-width: 56px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
+  padding: 0 2px;
 }
 
-.mine .who {
-  color: var(--fg);
-}
-
-.text {
-  min-width: 0;
+.bubble {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--hover);
+  font-size: 13px;
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.msg.mine .bubble {
+  background: var(--line);
 }
 
 .row {
@@ -192,6 +205,12 @@ onBeforeUnmount(() => {
   color: var(--muted);
   border-color: var(--line);
   cursor: default;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .error {
