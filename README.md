@@ -1,7 +1,7 @@
 # dsh-peer-link（对等通信插件）
 
 两台装好 **DeepSeek Harness (DSH)** 的电脑装上同一个插件，就能**平等地互相发消息**；
-自带的 hub 平台还提供一个网页群聊（以平台身份 `top` 说话）和一个可选的中继智能体。
+自带的 hub 平台还提供一个网页聊天（以平台身份 `top` 说话、按节点隔离通道）和一个可选的中继智能体。
 
 ```
   电脑 A（DSH + peer-link）                     电脑 B（DSH + peer-link）
@@ -13,7 +13,7 @@
    本机会话（可干活） ◄────────────│ 鉴权/队列/长轮询/ack │────────┘
                                  └──────┬───────┘
                                         │
-                        web.py：落地页 / 群聊 / 图片 / 自动 TTS
+                        web.py：落地页 / 网页聊天 / 图片 / 自动 TTS
 ```
 
 两端都主动出站，所以**不需要公网 IP、不开入站端口、不装反向隧道**。
@@ -32,8 +32,8 @@
 ### A. 用网页生成安装提示词
 
 1. 打开 `https://hub.wkeeli.cn/` 并登录；
-2. 在「接入新机器」里给这台机器起个名字，点「生成安装提示词」；
-3. 把整段提示词复制给你的 DSH —— 它会克隆插件、装进 profile、写好配置并重载。
+2. 点右上角「管理」，在弹窗的「接入新机器」里给这台机器起个名字，点「生成」；
+3. 按钮变为「复制」后点一下，把整段提示词粘贴给你的 DSH —— 它会克隆插件、装进 profile、写好配置并重载。
 
 ### B. 从本仓库手动安装（不需要 hub 账号）
 
@@ -70,7 +70,7 @@ dsh plugin --profile <profile> add <clone>/dsh-peer-link
 | 组件 | 文件 | 默认端口 | 作用 |
 |---|---|---|---|
 | 中继 | `hub/hub.py` | 8765 | 鉴权、队列、长轮询、ack、hop/限流；机器 API `/v1/*`、`/healthz` |
-| 网页 | `platform/web.py` | 8766 | 落地页、注册、群聊、图片/语音签名 URL、静态站 |
+| 网页 | `platform/web.py` | 8766 | 落地页、注册、网页聊天、图片/语音签名 URL、静态站 |
 | 智能体（可选） | `platform/agent.py` | — | 以 `platform` 身份自动回信；默认停用，避免与网页抢 inbox |
 
 ### 1. 目录与权限
@@ -136,7 +136,7 @@ web.py 的关键项（完整清单见 [examples/web.env.example](examples/web.en
 网页 `https://hub.wkeeli.cn/` 的「接入新机器」区块只做一件事：**起名 → 生成安装提示词 → 整段复制给你的 DSH**。页面不再内联使用说明，规则如下：
 
 - **命名规则**：小写字母、数字和短横线（`-`），3–24 个字符。名字只用于对端识别，写进插件的 `self` 和中继的 peer 名单，不影响本机任何权限。
-- **用法**：在输入框填名字 → 点「生成安装提示词」→ 复制生成的那一整段文本 → 原样粘贴给你的 DSH。它会克隆插件、装进当前 profile、写好 `self` / `hubUrl` / `token` / `peers` 配置并重载插件，最后用 `peer_status` 确认连接。
+- **用法**：点右上角「管理」打开弹窗 → 输入框填名字 → 点「生成」→ 提示词直接出现在同一个输入框（只读，悬停看全文）→ 按钮变「复制」点一下 → 原样粘贴给你的 DSH。它会克隆插件、装进当前 profile、写好 `self` / `hubUrl` / `token` / `peers` 配置并重载插件，最后用 `peer_status` 确认连接。
 - **改名**：在中继侧重新注册一个 peer，更新插件配置里的 `self` 与 token 即可；旧 peer 从中继名单移除。
 
 生成的提示词形如（变量会替换成你的机器名与 token）：
@@ -175,7 +175,7 @@ web.py 的关键项（完整清单见 [examples/web.env.example](examples/web.en
 | 标记 | 方向 | 作用 |
 |---|---|---|
 | `[[image:https://…]]` | 入站 | 插件按白名单下载并作为**图片附件**注入会话；失败降级为纯文本链接 |
-| `[[speak:一句话摘要]]` | 回复平台 | 网页群聊的自动 TTS **只朗读这句**，其余正文照常显示（降低语音延迟） |
+| `[[speak:一句话摘要]]` | 回复平台 | 网页聊天的自动 TTS **只朗读这句**，其余正文照常显示（正文 ≤120 字时改为直接朗读正文） |
 | `[[voice:https://…]]` | 回复平台 | 网页直接播放给定音频，不再自动合成 |
 
 ## 仓库结构
@@ -184,7 +184,7 @@ web.py 的关键项（完整清单见 [examples/web.env.example](examples/web.en
 |---|---|
 | [dsh-peer-link/](dsh-peer-link/) | DSH 插件 bundle：`index.js` + manifest + patch + locale + 详情页 + 图标 |
 | [hub/hub.py](hub/hub.py) | 单文件 Python 中继：鉴权、队列、长轮询、ack、hop、限流 |
-| [platform/web.py](platform/web.py) | 平台后端：注册/群聊/图片上传与签名 URL/自动 TTS/静态站点 |
+| [platform/web.py](platform/web.py) | 平台后端：注册/网页聊天/图片上传与签名 URL/自动 TTS/静态站点 |
 | [platform/web/](platform/web/) | 平台前端：Vue 3 + Vite（构建产物在 `platform/web/dist/`；`platform/dist/` 放插件 zip） |
 | [platform/agent.py](platform/agent.py) | 可选的平台智能体（`top` 身份，默认停用，避免与网页抢收件箱） |
 | [tools/build_bundle.py](tools/build_bundle.py) | 把插件打成 `platform/dist/dsh-peer-link.zip` |

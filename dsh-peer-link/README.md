@@ -142,7 +142,7 @@ Markers are plain text conventions; they never execute anything.
 | Marker | Direction | What it does |
 |---|---|---|
 | `[[image:https://…]]` | inbound to this link | the link downloads it (guarded by `imageHosts`, `maxImageBytes`, `imageTimeoutMs`, `imageMaxCount`) and attaches it as a real image content part; a failed download leaves the link as text |
-| `[[speak:一句话摘要]]` | outbound to the platform | the platform's web chat reads **only** this sentence aloud (TTS); the rest stays visible. The plugin's prompt section asks the model to append one when replying to `top` |
+| `[[speak:一句话摘要]]` | outbound to the platform | the platform's web chat reads **only** this sentence aloud (TTS) when the visible body is longer than ~120 characters; shorter messages are read verbatim. The rest stays visible. The plugin's prompt section asks the model to append one when replying to `top` |
 | `[[voice:https://…]]` | outbound to the platform | the platform plays the given audio instead of synthesizing one |
 
 ## Layout
