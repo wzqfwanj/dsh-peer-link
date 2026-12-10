@@ -6,7 +6,6 @@ const POLL_INTERVAL_MS = 800;
 /** Voice URLs are only played from this bucket, and only over HTTPS. */
 const VOICE_HOSTS = new Set(["wkeeli-voice-tmp.oss-cn-shanghai.aliyuncs.com"]);
 const VOICE_RE = /\n?\[\[voice:(https:\/\/[^\s\]]+?)\]\]\s*$/;
-const LS_AUTOPLAY = "peerlink.voiceAutoplay";
 const LS_GESTURE = "peerlink.voiceGesture";
 
 const peers = ref([]);
@@ -16,7 +15,6 @@ const playing = ref("");
 const error = ref("");
 const list = ref(null);
 const dragging = ref(false);
-const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
 
 /** key -> <audio>; keys are channel-scoped so channels never share a player. */
 const audioEls = new Map();
@@ -273,7 +271,7 @@ function setAudio(key, element) {
 
 /** Play the next queued voice, one at a time, in arrival order. */
 async function pump() {
-  if (!autoVoice.value || playing.value) return;
+  if (playing.value) return;
   while (queue.value.length > 0) {
     const key = queue.value.shift();
     const element = audioEls.get(key);
@@ -329,11 +327,6 @@ function playNow(message) {
         refreshSets();
       });
   }
-}
-
-function onToggle() {
-  localStorage.setItem(LS_AUTOPLAY, autoVoice.value ? "1" : "0");
-  if (autoVoice.value) pump();
 }
 
 /** One pointer gesture is enough to unlock audio playback for the page. */
@@ -534,10 +527,6 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <label class="toggle">
-        <input v-model="autoVoice" type="checkbox" @change="onToggle" />
-        自动播放语音
-      </label>
     </div>
 
     <div ref="list" class="list">
@@ -746,16 +735,6 @@ onBeforeUnmount(() => {
 .tab:focus-visible {
   outline: 2px solid rgba(255, 255, 255, 0.5);
   outline-offset: 2px;
-}
-
-.toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .msg {
