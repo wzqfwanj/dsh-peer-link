@@ -384,12 +384,6 @@ function removeImage(index) {
   thread.value.images.splice(index, 1);
 }
 
-function onPickImage(event) {
-  const files = Array.from(event.target.files || []);
-  if (event.target) event.target.value = "";
-  for (const file of files) uploadImage(file);
-}
-
 /** Paste anywhere in the panel: screenshots and copied images go straight to the tray. */
 function onPaste(event) {
   const files = [];
@@ -588,17 +582,6 @@ onBeforeUnmount(() => {
     </div>
 
     <form class="row" @submit.prevent="send">
-      <label class="iconAdd" :class="{ disabled: thread.uploads > 0 }" title="粘贴、拖拽或点击添加图片">
-        <span class="iconGlyph" aria-hidden="true">🖼</span>
-        <input
-          class="fileInput"
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          multiple
-          :disabled="thread.uploads > 0"
-          @change="onPickImage"
-        />
-      </label>
       <input
         v-model="thread.draft"
         class="input"
@@ -610,7 +593,7 @@ onBeforeUnmount(() => {
         发送
       </button>
     </form>
-    <p class="hint">当前通道：{{ active === "all" ? "全部（群发）" : active }}；粘贴 / 拖拽图片或点左侧图标添加（最多 4 张），各通道历史互相隔离。</p>
+    <p class="hint">当前通道：{{ active === "all" ? "全部（群发）" : active }}；粘贴或拖拽图片添加（最多 4 张），各通道历史互相隔离。</p>
   </div>
 </template>
 
@@ -793,10 +776,6 @@ onBeforeUnmount(() => {
   cursor: zoom-in;
 }
 
-.fileInput {
-  display: none;
-}
-
 .attachRow {
   flex: none;
   display: flex;
@@ -846,33 +825,6 @@ onBeforeUnmount(() => {
   border-style: dashed;
   color: var(--muted);
   font-size: 11px;
-}
-
-.iconAdd {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.iconAdd:hover {
-  color: var(--fg);
-  background: var(--hover);
-}
-
-.iconAdd.disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.iconGlyph {
-  font-size: 16px;
-  line-height: 1;
 }
 
 .chat.dragging {
