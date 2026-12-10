@@ -284,23 +284,6 @@ function onError(message) {
   pump();
 }
 
-function playNow(message) {
-  const element = audioEls.get(message.key);
-  if (!element) return;
-  if (playing.value === message.key) return;
-  if (message.id !== undefined) playedIds.add(message.id);
-  const played = element.play();
-  if (played && typeof played.then === "function") {
-    played
-      .then(() => {
-        playing.value = message.key;
-      })
-      .catch(() => {
-        playing.value = "";
-      });
-  }
-}
-
 /** One pointer gesture is enough to unlock audio playback for the page. */
 function unlockOnGesture() {
   localStorage.setItem(LS_GESTURE, "1");
@@ -517,11 +500,7 @@ onBeforeUnmount(() => {
       >
         <div class="bubbleWrap">
           <span class="who">{{ message.from }}</span>
-          <div
-            class="bubble"
-            :class="{ clickable: message.voice }"
-            @click="message.voice && playNow(message)"
-          >
+          <div class="bubble">
             <template v-if="message.body">{{ message.body }}</template>
             <a
               v-for="(image, index) in message.images"
@@ -746,10 +725,6 @@ onBeforeUnmount(() => {
 
 .msg.mine .bubble {
   background: var(--line);
-}
-
-.bubble.clickable {
-  cursor: pointer;
 }
 
 .imageLink {
