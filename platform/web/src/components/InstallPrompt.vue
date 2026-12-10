@@ -92,27 +92,24 @@ function act() {
 <style scoped>
 .row {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
   margin: 0;
 }
 
-/* The dialog card is surface-2; the field sits one layer below it. */
 .input {
   flex: 1 1 200px;
   min-width: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-input);
-  background: var(--surface-1);
-  color: var(--text-primary);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
   font: inherit;
-  transition: border-color var(--ease), box-shadow var(--ease);
 }
 
 .input.readonly {
-  background: var(--bg);
-  color: var(--text-secondary);
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -120,48 +117,39 @@ function act() {
 }
 
 .input::placeholder {
-  color: var(--text-muted);
+  color: var(--muted);
 }
 
 .input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: 1px solid var(--fg);
+  outline-offset: -1px;
 }
 
-/* Primary button: accent fill with a dark label. */
 .btn {
-  padding: 9px 20px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-button);
-  background: var(--accent);
-  color: var(--accent-contrast);
+  padding: 8px 18px;
+  border: 1px solid var(--fg);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
   font: inherit;
-  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: filter var(--ease), background-color var(--ease), color var(--ease);
 }
 
 .btn:hover:not(:disabled) {
-  filter: brightness(1.07);
-}
-
-.btn:active:not(:disabled) {
-  filter: brightness(0.95);
+  background: var(--hover);
 }
 
 .btn:disabled {
-  border-color: var(--border);
-  background: var(--surface-3);
-  color: var(--text-muted);
+  color: var(--muted);
+  border-color: var(--line);
   cursor: default;
 }
 
 .error {
   margin: 10px 0 0;
-  color: var(--text-primary);
-  border-left: 2px solid var(--accent);
+  color: var(--fg);
+  border-left: 2px solid var(--fg);
   padding-left: 10px;
   font-size: 13px;
 }
