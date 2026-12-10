@@ -155,10 +155,15 @@ onBeforeUnmount(() => {
 }
 
 /* ---------- content ---------- */
+/* Fill the space below the sticky navbar (60px) minus the page's bottom padding
+   (64px) and centre the chat panel in it; 124px = 60 + 64. */
 .chatArea {
   display: flex;
   justify-content: center;
-  padding-top: 40px;
+  align-items: center;
+  min-height: calc(100vh - 124px);
+  min-height: calc(100dvh - 124px);
+  padding-top: 24px;
 }
 
 /* ---------- admin dialog ---------- */
@@ -272,7 +277,10 @@ onBeforeUnmount(() => {
     gap: 10px;
   }
 
+  /* Not enough room to centre: go back to top-aligned with a small gap. */
   .chatArea {
+    min-height: 0;
+    align-items: flex-start;
     padding-top: 24px;
   }
 }
