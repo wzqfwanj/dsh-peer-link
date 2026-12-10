@@ -21,6 +21,8 @@ const target = ref("all");
 /** message keys whose audio still needs a manual start (autoplay was blocked or failed) */
 const blocked = ref(new Set());
 const failed = ref(new Set());
+/** keys the operator started by hand; those keep a small button after playback */
+const manual = ref(new Set());
 const queue = ref([]);
 const playingKey = ref("");
 const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
@@ -63,6 +65,13 @@ function setAudio(key, element) {
 function refreshSets() {
   blocked.value = new Set(blocked.value);
   failed.value = new Set(failed.value);
+  manual.value = new Set(manual.value);
+}
+
+/** A tiny button appears only after autoplay was refused or failed, or after a manual start. */
+function showButton(message) {
+  if (!message.voice) return false;
+  return manual.value.has(message.key) || blocked.value.has(message.key) || failed.value.has(message.key);
 }
 
 async function pull() {
@@ -133,6 +142,9 @@ function onError(message) {
 function playNow(message) {
   const element = audioEls.get(message.key);
   if (!element) return;
+  if (playingKey.value === message.key) return; // already playing; the label shows ⏸
+  manual.value.add(message.key);
+  refreshSets();
   const played = element.play();
   if (played && typeof played.then === "function") {
     played
@@ -200,6 +212,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="chat">
+    <div class="topRow">
+      <label class="toggle">
+        <input v-model="autoVoice" type="checkbox" @change="onToggle" />
+        自动播放语音
+      </label>
+    </div>
+
     <div ref="list" class="list">
       <p v-if="messages.length === 0" class="empty">还没有消息。发一句，群里的节点都会收到。</p>
       <div
@@ -214,20 +233,19 @@ onBeforeUnmount(() => {
           <audio
             v-if="message.voice"
             :ref="(element) => setAudio(message.key, element)"
-            class="audio"
+            class="voiceAudio"
             :src="message.voice"
-            controls
             preload="auto"
             @ended="onEnded(message)"
             @error="onError(message)"
           ></audio>
           <button
-            v-if="message.voice && (blocked.has(message.key) || failed.has(message.key))"
+            v-if="showButton(message)"
             class="playBtn"
             type="button"
             @click="playNow(message)"
           >
-            ▶ 播放语音
+            {{ playingKey === message.key ? "⏸" : "▶ 语音" }}
           </button>
         </div>
       </div>
@@ -252,13 +270,7 @@ onBeforeUnmount(() => {
         {{ sending ? "发送中…" : "发送" }}
       </button>
     </form>
-    <div class="footerRow">
-      <p class="hint">左边选「发给全部」就是群发；选具体节点只发给它。</p>
-      <label class="toggle">
-        <input v-model="autoVoice" type="checkbox" @change="onToggle" />
-        语音自动播放
-      </label>
-    </div>
+    <p class="hint">左边选「发给全部」就是群发；选具体节点只发给它。</p>
   </div>
 </template>
 
@@ -348,27 +360,32 @@ onBeforeUnmount(() => {
   background: var(--line);
 }
 
-.audio {
-  width: 240px;
-  max-width: 100%;
-  height: 32px;
-  margin-top: 2px;
+.voiceAudio {
+  display: none;
 }
 
 .playBtn {
   margin-top: 2px;
-  padding: 4px 10px;
+  padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: transparent;
-  color: var(--fg);
+  color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 18px;
   cursor: pointer;
 }
 
 .playBtn:hover {
+  color: var(--fg);
   background: var(--hover);
+}
+
+.topRow {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 4px 6px;
 }
 
 .row {
