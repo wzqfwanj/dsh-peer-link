@@ -22,7 +22,6 @@ const audioEls = new Map();
 const queue = ref([]);
 const blocked = ref(new Set());
 const failed = ref(new Set());
-const manual = ref(new Set());
 /** message ids already queued for autoplay, so a late TTS update never replays */
 const playedIds = new Set();
 let timer = null;
@@ -124,14 +123,6 @@ function splitImages(text) {
 function refreshSets() {
   blocked.value = new Set(blocked.value);
   failed.value = new Set(failed.value);
-  manual.value = new Set(manual.value);
-}
-
-/** A tiny speaker: hover-revealed for history, persistent once a start was needed. */
-function showSpeaker(message) {
-  if (!message.voice) return false;
-  if (message.historical) return true;
-  return manual.value.has(message.key) || blocked.value.has(message.key) || failed.value.has(message.key);
 }
 
 function keyOf(channel, message) {
@@ -311,8 +302,6 @@ function playNow(message) {
   if (!element) return;
   if (playing.value === message.key) return;
   if (message.id !== undefined) playedIds.add(message.id);
-  manual.value.add(message.key);
-  refreshSets();
   const played = element.play();
   if (played && typeof played.then === "function") {
     played
@@ -569,14 +558,13 @@ onBeforeUnmount(() => {
             @error="onError(message)"
           ></audio>
           <button
-            v-if="showSpeaker(message)"
-            class="speaker"
-            :class="{ always: !message.historical }"
+            v-if="message.voice && (blocked.has(message.key) || failed.has(message.key))"
+            class="playBtn"
             type="button"
-            :title="playing === message.key ? '播放中' : '播放语音'"
+            title="播放语音"
             @click.stop="playNow(message)"
           >
-            {{ playing === message.key ? "⏸" : "🔊" }}
+            ▶ 语音
           </button>
         </div>
       </div>
@@ -866,27 +854,21 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.speaker {
+/* The only visible play control: a fallback when the browser refused autoplay. */
+.playBtn {
   margin-top: 2px;
-  padding: 0 6px;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 20px;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease;
 }
 
-.msg:hover .speaker,
-.speaker.always {
-  opacity: 1;
-}
-
-.speaker:hover {
+.playBtn:hover {
   color: var(--fg);
   background: var(--hover);
 }
