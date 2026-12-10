@@ -239,8 +239,8 @@ def chat_poller() -> None:
             backoff = min(backoff * 2, 30)
 
 
-def chat_send(text: str) -> list[dict[str, Any]]:
-    """Broadcast one human message to every target peer, in parallel."""
+def chat_send(text: str, targets: list[str]) -> list[dict[str, Any]]:
+    """Send one human message to the given peers, in parallel."""
 
     def send_one(target: str) -> dict[str, Any]:
         message_id = f"web-{int(time.time() * 1000)}-{secrets.token_hex(3)}"
@@ -261,11 +261,23 @@ def chat_send(text: str) -> list[dict[str, Any]]:
         except (urllib.error.URLError, OSError, ValueError) as exc:
             return {"to": target, "delivery": "error", "error": str(exc)[:200]}
 
-    targets = CFG.chat_targets
     if not targets:
         return []
     with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
         return list(pool.map(send_one, targets))
+
+
+TARGET_RE = re.compile(r"^@([a-z0-9-]+)\s+(.*)$", re.S)
+
+
+def route_chat(text: str) -> tuple[list[str], str]:
+    """`@name ...` addresses one peer; anything else goes to every target."""
+    match = TARGET_RE.match(text)
+    if match:
+        name, body = match.group(1), match.group(2).strip()
+        if name in CFG.chat_targets and body:
+            return [name], body
+    return list(CFG.chat_targets), text
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -378,9 +390,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 text = text.strip()[:4000]
                 CHAT.append(CFG.chat_peer, text)
-                delivered = chat_send(text)
+                targets, body = route_chat(text)
+                delivered = chat_send(body, targets)
                 print(f"[web] chat sent to {[d['to'] for d in delivered]}", flush=True)
-                self._json(200, {"ok": True, "delivered": delivered})
+                self._json(200, {"ok": True, "delivered": delivered, "targets": targets})
                 return
             if self.path.split("?", 1)[0] != "/api/register":
                 self._json(404, {"error": "not found"})

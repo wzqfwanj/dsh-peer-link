@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
     <div ref="list" class="list">
       <p v-if="messages.length === 0" class="empty">还没有消息。发一句，三个 peer 都会收到。</p>
       <div v-for="(message, index) in messages" :key="index" class="msg" :class="{ mine: message.from === 'web' }">
-        <span class="who">{{ message.from === "web" ? "我" : message.from }}</span>
+        <span class="who">{{ message.from === "web" ? "我（web）" : message.from }}</span>
         <span class="text">{{ message.text }}</span>
       </div>
     </div>
@@ -86,13 +86,14 @@ onBeforeUnmount(() => {
         class="input"
         type="text"
         maxlength="4000"
-        placeholder="说点什么，发给 local / laptop / top"
+        placeholder="说点什么；@top / @local / @laptop 可只发给一台"
         :disabled="sending"
       />
       <button class="btn" type="submit" :disabled="sending || !draft.trim()">
         {{ sending ? "发送中…" : "发送" }}
       </button>
     </form>
+    <p class="hint">不加 @ 就发给全部三台；加 @ 只发给那一台。</p>
   </div>
 </template>
 
@@ -107,6 +108,12 @@ onBeforeUnmount(() => {
 
 .empty {
   margin: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.hint {
+  margin: 8px 0 0;
   color: var(--muted);
   font-size: 12px;
 }
