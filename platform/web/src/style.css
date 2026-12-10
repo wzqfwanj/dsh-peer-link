@@ -1,15 +1,42 @@
 /* ============================================================
-   dsh-peer-link · 全局样式（灰色单主题）
-   沿用「黑白极简页面模板」的设计变量与基础排版；页面私有样式
-   写在各 .vue 的 <style scoped> 里。
+   dsh-peer-link — layered dark theme with a single accent
+   Surfaces go bg -> surface-1 -> surface-2 -> surface-3; only the
+   primary button, focused input and active tab use --accent.
    ============================================================ */
 
 :root {
-  --bg: #3a3f47;
-  --fg: #f2f3f5;
-  --muted: #b3b9c2;
-  --line: #4b525c;
-  --hover: #454c56;
+  /* surfaces (darkest -> lightest) */
+  --bg: #0d0f13;
+  --surface-1: #14171d;
+  --surface-2: #1a1e26;
+  --surface-3: #222833;
+
+  /* borders */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  /* text */
+  --text-primary: #e9ecf1;
+  --text-secondary: #9aa3b2;
+  --text-muted: #7c8798;
+
+  /* the one accent */
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --accent-contrast: #0d0f13;
+
+  /* shape */
+  --radius-card: 12px;
+  --radius-input: 10px;
+  --radius-button: 10px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ease: 120ms ease;
+
+  /* legacy aliases kept for older component styles */
+  --fg: var(--text-primary);
+  --muted: var(--text-secondary);
+  --line: var(--border);
+  --hover: var(--surface-3);
 }
 
 * {
@@ -23,9 +50,10 @@ html {
 body {
   margin: 0;
   background: var(--bg);
-  color: var(--fg);
+  color: var(--text-primary);
   font: 14px/1.7 ui-sans-serif, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 main {
@@ -34,7 +62,7 @@ main {
   padding: 0 24px 64px;
 }
 
-/* ---------- 页头 ---------- */
+/* ---------- headings ---------- */
 
 .head {
   margin-bottom: 40px;
@@ -45,15 +73,16 @@ h1 {
   font-size: 20px;
   font-weight: 600;
   letter-spacing: 0.2px;
+  color: var(--text-primary);
 }
 
 .sub {
   margin: 0;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 13px;
 }
 
-/* ---------- 内容区 ---------- */
+/* ---------- content ---------- */
 
 .content {
   min-width: 0;
@@ -63,33 +92,38 @@ h1 {
   margin: 40px 0 10px;
   font-size: 16px;
   font-weight: 600;
+  color: var(--text-primary);
 }
 
 .content h3 {
   margin: 28px 0 8px;
   font-size: 14px;
   font-weight: 600;
+  color: var(--text-primary);
 }
 
 .content p {
   margin: 0 0 14px;
+  color: var(--text-secondary);
 }
 
 .content a {
-  color: var(--fg);
+  color: var(--text-primary);
   text-decoration: underline;
-  text-decoration-color: var(--muted);
+  text-decoration-color: var(--border-strong);
   text-underline-offset: 3px;
+  transition: text-decoration-color var(--ease);
 }
 
 .content a:hover {
-  text-decoration-color: var(--fg);
+  text-decoration-color: var(--text-primary);
 }
 
 .content ul,
 .content ol {
   margin: 0 0 14px;
   padding-left: 20px;
+  color: var(--text-secondary);
 }
 
 .content li {
@@ -99,13 +133,15 @@ h1 {
 .content hr {
   margin: 32px 0;
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .content code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--hover);
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
   font-family: ui-monospace, "SF Mono", Consolas, monospace;
   font-size: 12px;
 }
@@ -114,19 +150,21 @@ h1 {
   overflow: auto;
   margin: 0 0 14px;
   padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.6;
 }
 
 .content pre code {
   padding: 0;
+  border: 0;
   background: transparent;
 }
 
-/* ---------- 响应式 ---------- */
+/* ---------- responsive ---------- */
 
 @media (max-width: 560px) {
   main {

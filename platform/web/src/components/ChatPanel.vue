@@ -123,6 +123,16 @@ function keyOf(channel, message) {
   return `${channel}|${message.from}|${message.at}|${message.text}`;
 }
 
+/** 11px muted meta: "local · 21:57" (keeps the who line compact). */
+function stampOf(message) {
+  const seconds = Number(message.at);
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const date = new Date(seconds * 1000);
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
 function appendMessage(target, channel, message, historical) {
   const key = keyOf(channel, message);
   if (target.seen.has(key)) return false;
@@ -499,7 +509,9 @@ onBeforeUnmount(() => {
         :class="{ mine: message.from === 'top' }"
       >
         <div class="bubbleWrap">
-          <span class="who">{{ message.from }}</span>
+          <span class="who">
+            {{ message.from }}<template v-if="stampOf(message)"> · {{ stampOf(message) }}</template>
+          </span>
           <div class="bubble">
             <template v-if="message.body">{{ message.body }}</template>
             <a
@@ -577,7 +589,12 @@ onBeforeUnmount(() => {
   height: var(--chat-height);
   max-height: var(--chat-height);
   margin: 0 auto;
+  padding: 12px;
   overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card);
 }
 
 .list {
@@ -585,9 +602,9 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   overflow-y: auto;
-  padding: 12px 4px;
+  padding: 8px 2px;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -598,7 +615,7 @@ onBeforeUnmount(() => {
 
 .empty {
   margin: 10px 0;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
@@ -611,7 +628,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 4px 6px;
+  padding: 0 2px 8px;
 }
 
 .tabsWrap {
@@ -626,20 +643,20 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-/* Segmented control tuned for the dark page: a translucent track with a
-   slightly brighter active seat. Local variables keep the tuning in one place. */
+/* Segmented control: a surface-2 track inside the surface-1 panel; the active
+   seat uses the one accent as a soft tint + accent text. */
 .tabs {
-  --seg-track: rgba(255, 255, 255, 0.06);
-  --seg-border: rgba(255, 255, 255, 0.08);
-  --seg-fg: #9aa0a6;
-  --seg-fg-hover: #e6e6e6;
-  --seg-hover-bg: rgba(255, 255, 255, 0.05);
-  --seg-active-bg: rgba(255, 255, 255, 0.14);
+  --seg-track: var(--surface-2);
+  --seg-border: var(--border);
+  --seg-fg: var(--text-secondary);
+  --seg-fg-hover: var(--text-primary);
+  --seg-hover-bg: var(--surface-3);
+  --seg-active-bg: var(--accent-soft);
   display: inline-flex;
-  gap: 2px;
+  gap: 4px;
   padding: 3px;
   border: 1px solid var(--seg-border);
-  border-radius: 10px;
+  border-radius: var(--radius-input);
   background: var(--seg-track);
   white-space: nowrap;
 }
@@ -648,7 +665,7 @@ onBeforeUnmount(() => {
   appearance: none;
   -webkit-appearance: none;
   border: 0;
-  padding: 4px 10px;
+  padding: 6px 12px;
   border-radius: 8px;
   background: transparent;
   color: var(--seg-fg);
@@ -656,7 +673,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.2;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  transition: background-color var(--ease), color var(--ease), box-shadow var(--ease);
 }
 
 .tab:hover:not(.on) {
@@ -677,14 +694,16 @@ onBeforeUnmount(() => {
 
 .tab.on {
   background: var(--seg-active-bg);
-  color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
 }
 
 .tab:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ---------- messages ---------- */
 
 .msg {
   display: flex;
@@ -698,7 +717,7 @@ onBeforeUnmount(() => {
 .bubbleWrap {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   max-width: 78%;
   align-items: flex-start;
 }
@@ -707,16 +726,22 @@ onBeforeUnmount(() => {
   align-items: flex-end;
 }
 
+/* 11px muted meta line: sender + local time. */
 .who {
-  color: var(--muted);
+  color: var(--text-muted);
   font-size: 11px;
-  padding: 0 2px;
+  letter-spacing: 0.2px;
+  padding: 0 4px;
 }
 
+/* Received bubbles sit one layer above the panel (surface-2); own messages
+   use the next layer up (surface-3) with a stronger border. */
 .bubble {
   padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--surface-2);
+  color: var(--text-primary);
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -724,7 +749,8 @@ onBeforeUnmount(() => {
 }
 
 .msg.mine .bubble {
-  background: var(--line);
+  border-color: var(--border-strong);
+  background: var(--surface-3);
 }
 
 .imageLink {
@@ -745,17 +771,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 4px 8px;
+  padding: 8px 2px 0;
 }
 
 .chip {
   position: relative;
   width: 64px;
   height: 64px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-input);
   overflow: hidden;
-  background: var(--hover);
+  background: var(--surface-2);
 }
 
 .chipImg {
@@ -769,15 +795,15 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  background: rgba(13, 15, 19, 0.8);
+  color: var(--text-primary);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 20px;
   text-align: center;
   cursor: pointer;
 }
@@ -787,14 +813,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   border-style: dashed;
-  color: var(--muted);
+  color: var(--text-muted);
   font-size: 11px;
 }
 
 .chat.dragging {
-  outline: 2px dashed var(--muted);
+  outline: 2px dashed var(--accent);
   outline-offset: -8px;
-  border-radius: 12px;
 }
 
 .chat.dragging::after {
@@ -802,7 +827,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: auto 0 46% 0;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 12px;
   pointer-events: none;
 }
@@ -811,59 +836,75 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-/* The only visible play control: a fallback when the browser refused autoplay. */
+/* ---------- composer ---------- */
+
+/* The input band is a surface-2 inset inside the surface-1 card. */
 .row {
   flex: none;
   display: flex;
-  gap: 10px;
-  margin-top: 10px;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
 }
 
 .input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg);
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--bg);
+  color: var(--text-primary);
   font: inherit;
+  transition: border-color var(--ease), box-shadow var(--ease);
 }
 
 .input::placeholder {
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .input:focus {
-  outline: 1px solid var(--fg);
-  outline-offset: -1px;
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* Primary button: the accent, dark label for contrast. */
 .btn {
-  padding: 8px 18px;
-  border: 1px solid var(--fg);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg);
+  padding: 8px 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  background: var(--accent);
+  color: var(--accent-contrast);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
+  transition: filter var(--ease), background-color var(--ease), color var(--ease);
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--hover);
+  filter: brightness(1.07);
+}
+
+.btn:active:not(:disabled) {
+  filter: brightness(0.95);
 }
 
 .btn:disabled {
-  color: var(--muted);
-  border-color: var(--line);
+  border-color: var(--border);
+  background: var(--surface-3);
+  color: var(--text-muted);
   cursor: default;
 }
 
 .error {
   flex: none;
-  margin: 10px 0 0;
-  color: var(--fg);
-  border-left: 2px solid var(--fg);
+  margin: 10px 2px 0;
+  color: var(--text-primary);
+  border-left: 2px solid var(--accent);
   padding-left: 10px;
   font-size: 13px;
 }
@@ -872,6 +913,7 @@ onBeforeUnmount(() => {
   .chat {
     --chat-width: calc(100vw - 16px);
     --chat-height: 70vh;
+    padding: 10px;
   }
 }
 </style>

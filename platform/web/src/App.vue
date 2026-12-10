@@ -85,8 +85,9 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 16px;
   padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card);
 }
 
 .brand {
@@ -102,31 +103,32 @@ onBeforeUnmount(() => {
   font-weight: 600;
   letter-spacing: 0.2px;
   white-space: nowrap;
+  color: var(--text-primary);
 }
 
 .navActions {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
 }
 
 .navLink {
-  padding: 4px 6px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-secondary);
   font: inherit;
   font-size: 14px;
   cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
+  transition: color var(--ease), background-color var(--ease);
 }
 
 .navLink:hover,
 .navLink:focus-visible {
-  color: var(--fg);
-  background: var(--hover);
+  color: var(--text-primary);
+  background: var(--surface-3);
   outline: none;
 }
 
@@ -134,24 +136,24 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--muted);
-  transition: color 120ms ease, background-color 120ms ease;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  transition: color var(--ease), background-color var(--ease);
 }
 
 .gh:hover,
 .gh:focus-visible {
-  color: var(--fg);
-  background: var(--hover);
+  color: var(--text-primary);
+  background: var(--surface-3);
   outline: none;
 }
 
 .gh svg {
   display: block;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
 }
 
 /* ---------- content ---------- */
@@ -178,18 +180,18 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.62);
 }
 
 .dialog {
   width: min(420px, 92vw);
   max-height: 82vh;
   overflow: auto;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-card);
 }
 
 .dialogHead {
@@ -197,33 +199,35 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .dialogHead h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  color: var(--text-primary);
 }
 
 .closeBtn {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+  transition: color var(--ease), background-color var(--ease);
 }
 
 .closeBtn:hover,
 .closeBtn:focus-visible {
-  color: var(--fg);
-  background: var(--hover);
+  color: var(--text-primary);
+  background: var(--surface-3);
   outline: none;
 }
 
@@ -255,7 +259,12 @@ onBeforeUnmount(() => {
 
 @media (max-width: 640px) {
   .navActions {
-    gap: 10px;
+    gap: 4px;
+  }
+
+  .gh {
+    width: 32px;
+    height: 32px;
   }
 
   /* Not enough room to centre: go back to top-aligned with a small gap. */
