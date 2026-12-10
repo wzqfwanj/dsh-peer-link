@@ -659,13 +659,21 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-/* Segmented control: a light track with a white active pill. */
+/* Segmented control tuned for the dark page: a translucent track with a
+   slightly brighter active seat. Local variables keep the tuning in one place. */
 .tabs {
+  --seg-track: rgba(255, 255, 255, 0.06);
+  --seg-border: rgba(255, 255, 255, 0.08);
+  --seg-fg: #9aa0a6;
+  --seg-fg-hover: #e6e6e6;
+  --seg-hover-bg: rgba(255, 255, 255, 0.05);
+  --seg-active-bg: rgba(255, 255, 255, 0.14);
   display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-  background: #f2f3f5;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--seg-border);
+  border-radius: 10px;
+  background: var(--seg-track);
   white-space: nowrap;
 }
 
@@ -673,30 +681,30 @@ onBeforeUnmount(() => {
   appearance: none;
   -webkit-appearance: none;
   border: 0;
-  padding: 6px 14px;
-  border-radius: 999px;
+  padding: 4px 10px;
+  border-radius: 8px;
   background: transparent;
-  color: #666;
+  color: var(--seg-fg);
   font: inherit;
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 1.2;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
 .tab:hover:not(.on) {
-  background: rgba(0, 0, 0, 0.06);
-  color: #333;
+  background: var(--seg-hover-bg);
+  color: var(--seg-fg-hover);
 }
 
 .tab.on {
-  background: #fff;
-  color: #1f2328;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  background: var(--seg-active-bg);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .tab:focus-visible {
-  outline: 2px solid #666;
+  outline: 2px solid rgba(255, 255, 255, 0.5);
   outline-offset: 2px;
 }
 
