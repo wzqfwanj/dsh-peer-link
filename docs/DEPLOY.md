@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 |---|---|
-| 域名 | `hub.wkeeli.cn` → `8.133.209.25`（A 记录，未走 CDN） |
+| 域名 | `hub.wkeeli.cn` → `<server-ip>`（A 记录，未走 CDN） |
 | TLS | Caddy v2.11.4 自动签发（Let's Encrypt 生产环境，HTTP-01） |
 | 路由 | `/v1/*`、`/healthz` → `127.0.0.1:8765`（中继）；其余 → `127.0.0.1:8766`（网页，Basic 认证） |
 | 服务 | `dsh-peer-hub`、`dsh-peer-web`、`dsh-peer-agent`，均 `enabled` + `Restart=always` |
