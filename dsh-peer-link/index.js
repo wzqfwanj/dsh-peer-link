@@ -36,6 +36,12 @@ const threadLimit = 100;
  * exchange messages with remote peers and hand work to a local Session.
  */
 const PEER_TOOLS = Object.freeze(['peer_send', 'peer_list', 'peer_status', 'local_send']);
+/**
+ * Extra tools a peer Session may keep when another plugin offers them. The
+ * session-comm tools are gated by that plugin's own per-Session switch, so a
+ * peer Session only sees them while the operator opted in.
+ */
+const DEFAULT_EXTRA_PEER_TOOLS = Object.freeze(['session_comm_list', 'session_comm_send']);
 
 /**
  * Resolve the row's config into the link's internal shape, reporting problems
@@ -101,6 +107,12 @@ function normalize(raw) {
       sendMeta: behavior.sendMeta === true,
       section: behavior.section !== false,
     },
+    // Tools a peer Session may additionally call. They only appear when their
+    // own plugin enables them for that Session (session-comm does this with a
+    // per-Session switch), so listing them here is harmless when absent.
+    extraPeerTools: Array.isArray(config.extraPeerTools)
+      ? config.extraPeerTools.filter((name) => typeof name === 'string' && name.trim()).map((name) => name.trim())
+      : DEFAULT_EXTRA_PEER_TOOLS,
     workspace: {
       // On by default: installing the link gives the peer channel a visible
       // home in the sidebar instead of hiding its Sessions among the rest.
@@ -505,6 +517,19 @@ function createLink(ctx, cfg) {
    */
   async function restrictPeerAgent(agent) {
     if (!agent || !isPeerSession(agent.id)) return;
+    const preferred = [...PEER_TOOLS, ...cfg.extraPeerTools];
+    try {
+      agent.ctx.tools.restrict({ allow: preferred });
+      logLine('agent-restricted', { session: agent.id, tools: preferred });
+      return;
+    } catch (failure) {
+      // `restrict` refuses names it cannot see as global tools (for example
+      // when the session-tools plugin is not installed in this profile).
+      logLine('agent-restrict-retry', {
+        session: agent.id,
+        error: String(failure?.message ?? failure).slice(0, 200),
+      });
+    }
     try {
       agent.ctx.tools.restrict({ allow: PEER_TOOLS });
       logLine('agent-restricted', { session: agent.id, tools: PEER_TOOLS });
