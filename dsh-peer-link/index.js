@@ -27,7 +27,19 @@ import { join } from 'node:path';
 export const name = 'peer-link';
 export const inject = ['tools', 'systemPrompt'];
 
-const VERSION = '0.2.0';
+/**
+ * Read the version from package.json so peer_status can never drift from the
+ * manifest again. Falls back to a placeholder rather than throwing if a
+ * consumer loads the module without its package.json next to it.
+ */
+const VERSION = (() => {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+    return typeof manifest.version === 'string' && manifest.version ? manifest.version : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+})();
 const seenLimit = 500;
 const threadLimit = 100;
 /**
