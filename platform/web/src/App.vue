@@ -83,7 +83,7 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
 /* Two columns: chat on the left, the join card as a right sidebar. */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 260px;
   gap: 24px;
   align-items: start;
 }
@@ -99,30 +99,59 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
 }
 
 .card {
-  padding: 16px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.03);
 }
 
 .card h2 {
-  margin: 0 0 10px;
-  font-size: 15px;
+  margin: 0 0 8px;
+  font-size: 14px;
 }
 
-/* The card is narrow, so stack its form controls. */
+/* The card is narrow: stack the controls, keep fixed control heights. */
+.sideCol :deep(.install) {
+  margin: 0;
+}
+
 .sideCol :deep(.row) {
   flex-direction: column;
   align-items: stretch;
+  gap: 8px;
   margin: 0 0 8px;
+}
+
+.sideCol :deep(.input) {
+  flex: none;
+  width: 100%;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 10px;
 }
 
 .sideCol :deep(.row .btn) {
   width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
 }
 
 .sideCol :deep(.bar) {
   flex-wrap: wrap;
+  margin: 10px 0 6px;
+}
+
+.sideCol :deep(pre) {
+  max-height: 120px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.sideCol :deep(pre code) {
+  font-size: 12px;
 }
 
 @media (max-width: 899px) {

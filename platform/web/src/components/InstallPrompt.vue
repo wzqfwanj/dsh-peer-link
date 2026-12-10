@@ -59,7 +59,7 @@ async function copy() {
         :disabled="busy"
       />
       <button class="btn" type="submit" :disabled="busy">
-        {{ busy ? "生成中…" : "生成安装提示词" }}
+        {{ busy ? "生成中…" : "生成" }}
       </button>
     </form>
 
