@@ -10,7 +10,7 @@ const LS_AUTOPLAY = "peerlink.voiceAutoplay";
 const LS_GESTURE = "peerlink.voiceGesture";
 
 const peers = ref([]);
-const active = ref("all");
+const active = ref("");
 const threads = reactive({});
 const playing = ref("");
 const error = ref("");
@@ -29,10 +29,8 @@ const manual = ref(new Set());
 const playedIds = new Set();
 let timer = null;
 
-const channels = computed(() => [
-  { key: "all", label: "全部" },
-  ...peers.value.map((peer) => ({ key: peer, label: peer })),
-]);
+// Broadcast is disabled: there is no "all" channel, only real peers.
+const channels = computed(() => peers.value.map((peer) => ({ key: peer, label: peer })));
 const thread = computed(() => ensureThread(active.value));
 
 function ensureThread(channel) {
@@ -182,6 +180,7 @@ function stopAudio() {
 }
 
 async function loadChannel(channel) {
+  if (!channel) return;
   const target = ensureThread(channel);
   stopAudio();
   target.messages = [];
@@ -204,6 +203,7 @@ async function loadChannel(channel) {
 }
 
 async function pollChannel(channel) {
+  if (!channel) return;
   const target = ensureThread(channel);
   if (!target.loaded) return;
   try {
@@ -445,13 +445,17 @@ async function send() {
   const markers = target.images.map((image) => `[[image:${image.url}]]`).join(" ");
   const text = [draft, markers].filter(Boolean).join(" ");
   if (!text) return;
-  error.value = "";
   const channel = active.value;
+  if (!channel) {
+    error.value = "还没有可发送的通道";
+    return;
+  }
+  error.value = "";
   try {
     const response = await fetch("api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, ...(channel !== "all" ? { target: channel } : {}) }),
+      body: JSON.stringify({ text, target: channel }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -467,10 +471,27 @@ async function send() {
   }
 }
 
-onMounted(async () => {
+/** Discover peers once, then open the first one; there is no broadcast channel. */
+async function bootstrap() {
+  try {
+    const response = await fetch("api/chat?since=0&channel=__none__");
+    if (response.ok) {
+      const payload = await response.json();
+      if (Array.isArray(payload.targets)) peers.value = payload.targets;
+    }
+  } catch {
+    // fall through: the poll loop retries with whatever we have
+  }
+  if (!active.value && peers.value.length) active.value = peers.value[0];
+  if (active.value) await loadChannel(active.value);
+  timer = setInterval(() => {
+    if (active.value) pollChannel(active.value);
+  }, POLL_INTERVAL_MS);
+}
+
+onMounted(() => {
   window.addEventListener("pointerdown", unlockOnGesture, { once: true, capture: true });
-  await loadChannel(active.value);
-  timer = setInterval(() => pollChannel(active.value), POLL_INTERVAL_MS);
+  return bootstrap();
 });
 
 onBeforeUnmount(() => {
@@ -513,7 +534,7 @@ onBeforeUnmount(() => {
 
     <div ref="list" class="list">
       <p v-if="thread.messages.length === 0" class="empty">
-        这个通道还没有消息。{{ active === "all" ? "发一句，全部节点都会收到。" : `发一句，只发给 ${active}。` }}
+        这个通道还没有消息。发一句，只发给 {{ active }}。
       </p>
       <div
         v-for="message in thread.messages"
@@ -587,7 +608,7 @@ onBeforeUnmount(() => {
         class="input"
         type="text"
         maxlength="4000"
-        :placeholder="active === 'all' ? '说点什么，发给全部节点' : `说点什么，只发给 ${active}`"
+        :placeholder="`说点什么，只发给 ${active}`"
       />
       <button class="btn" type="submit" :disabled="!thread.draft.trim() && thread.images.length === 0">
         发送

@@ -1,0 +1,52 @@
+# Example config for the dsh-peer-link plugin.
+#
+# Paste the `config:` block below into the `peer-link` row of your profile's
+# cordis.patch.yml, or into the Plugins page's config editor. Everything except
+# `self`, `hubUrl` and a token is optional.
+#
+# Full reference: dsh-peer-link/README.md
+
+- id: peer-link
+  name: '@local/dsh-peer-link'
+  config:
+    # This machine's peer id. Must match the id the hub has a token for.
+    self: local
+
+    # Relay root. Use the public hub or your own deployment.
+    hubUrl: https://hub.wkeeli.cn
+
+    # Token resolution order: token, tokenFile, $PEER_HUB_TOKEN (or tokenEnv),
+    # then <stateDir>/token. Never commit the token.
+    tokenFile: /home/me/.dsh/peer-link/token
+
+    # Every peer you want to talk to. Omit sessionId to let the link create one
+    # dedicated Session per peer on the first inbound message (recommended).
+    peers:
+      laptop: {}
+      top: {}
+
+    # Delivery guards.
+    limits:
+      maxHop: 6
+      maxBytes: 32768
+
+    # Inbound prefix detail (thread + hop).
+    behavior:
+      sendMeta: false
+
+    # The dedicated Workspace peer Sessions live in.
+    workspace:
+      enabled: true
+      title: 对等通信
+
+    # shared: true = one Session for every peer (three-way chat).
+    # shared: false = one Session per peer.
+    conversation:
+      shared: true
+
+    # Inbound [[image:https://...]] markers become image attachments when the
+    # download passes these guards; otherwise they stay plain text links.
+    imageHosts: [hub.wkeeli.cn]
+    maxImageBytes: 5242880
+    imageTimeoutMs: 10000
+    imageMaxCount: 3

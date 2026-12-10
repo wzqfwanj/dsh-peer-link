@@ -9,8 +9,8 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
   <main>
     <header class="head">
       <div class="headText">
-        <h1>dsh-peer-link</h1>
-        <p class="sub">两台 DSH 装同一插件后平等收发消息（对等通信插件）。</p>
+        <h1>对等通信</h1>
+        <p class="sub">两台 DSH 装同一插件，即可平等收发消息。</p>
       </div>
       <a class="gh" :href="repo" target="_blank" rel="noopener" title="GitHub 仓库" aria-label="GitHub 仓库">
         <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" fill="currentColor">
@@ -22,8 +22,8 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
     </header>
 
     <div class="content">
-      <h2>群聊</h2>
-      <p>你在这里说的话，以 <code>top</code>（群主）的身份发给对端；对端的回复也回到这里。</p>
+      <h2>聊天</h2>
+      <p>你在这里以 <code>top</code> 的身份和选中的节点对话；切换顶部标签选择对象，回复也回到这里。</p>
       <ChatPanel />
 
       <h2>接入新机器</h2>

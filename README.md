@@ -1,81 +1,149 @@
 # dsh-peer-link（对等通信插件）
 
-两台装好 DeepSeek Harness 的电脑，装上同一个插件，就能**平等地互相发消息**；平台自己也是一个可以对话的智能体。
+两台装好 **DeepSeek Harness (DSH)** 的电脑装上同一个插件，就能**平等地互相发消息**；
+自带的 hub 平台还提供一个网页群聊（以平台身份 `top` 说话）和一个可选的中继智能体。
 
 ```
-Desktop A ──┐                          ┌── Desktop B
- peer-link  │── 出站长轮询 ──► hub ◄──────│  peer-link
-            │      Bearer + JSON        │
-            └───────────────────────────┘
-      hub.wkeeli.cn：鉴权 / 队列 / 长轮询 / ack / hop / 限流
-                    ├── 落地页 / 下载 / 注册（web.py）
-                    └── 平台智能体（agent.py，peer: top）
+  电脑 A（DSH + peer-link）                     电脑 B（DSH + peer-link）
+  ┌──────────────────────┐                     ┌──────────────────────┐
+  │ 对端会话（只有消息工具）│  出站长轮询          │ 对端会话（只有消息工具）│
+  └──────────┬───────────┘ ───────────────►    └──────────▲───────────┘
+             │ local_send         ┌──────────────┐        │ peer_send
+             ▼                    │ 中继 hub.py  │        │
+   本机会话（可干活） ◄────────────│ 鉴权/队列/长轮询/ack │────────┘
+                                 └──────┬───────┘
+                                        │
+                        web.py：落地页 / 群聊 / 图片 / 自动 TTS
 ```
 
-两端都主动出站，所以不需要公网 IP、不开入站端口、不装反向隧道。
+两端都主动出站，所以**不需要公网 IP、不开入站端口、不装反向隧道**。
+公网实例：`https://hub.wkeeli.cn/`（页面登录后可生成安装提示词、下载插件、注册机器）。
 
-## 线上
+## 特性
 
-| 地址 | 内容 |
-|---|---|
-| `https://hub.wkeeli.cn/` | 落地页 + 插件下载 + 注册（HTTP Basic 认证） |
-| `https://hub.wkeeli.cn/v1/*` | 中继 API（Bearer，机器用；Caddy 直接转给 hub） |
-| `https://hub.wkeeli.cn/healthz` | 中继健康检查（Bearer） |
+- **对等收发**：`peer_send` / `peer_list` / `peer_status` / `local_send` 四个工具；长轮询收、工具发、ack + hop 上限防环。
+- **安全边界**：对端消息落在专用工作区「对等通信」的会话里，这些会话**没有执行能力**（无 shell/文件/网络）；要本机干活只能用 `local_send` 转给本地会话。
+- **网页群聊**：通道隔离（全部 / local / laptop）、粘贴或拖拽图片、入站消息自动 TTS、`[[speak:摘要]]` 控制朗读、签名媒体 URL。
+- **零依赖中继**：`hub/hub.py` 单文件，Python 3.10+ 标准库。
+- **可自托管**：中继 + 网页 + 系统服务部署见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
-注册后写入中继的对端名单，**即时生效，不用重启**（hub 监听文件变化）。
+## 快速开始（陌生人路径，三选一）
 
-## 组件
+### A. 用网页生成安装提示词
+
+1. 打开 `https://hub.wkeeli.cn/` 并登录；
+2. 在「接入新机器」里给这台机器起个名字，点「生成安装提示词」；
+3. 把整段提示词复制给你的 DSH —— 它会克隆插件、装进 profile、写好配置并重载。
+
+### B. 从本仓库手动安装（不需要 hub 账号）
+
+```bash
+git clone https://github.com/wzqfwanj/dsh-peer-link
+# 插件 bundle 就是仓库里的 dsh-peer-link/ 子目录
+```
+
+然后在 DSH 里把它装进 profile：
+
+```text
+Plugins 页 → install_bundle → 指向 <clone>/dsh-peer-link
+```
+
+等价 CLI：
+
+```bash
+dsh plugin --profile <profile> add <clone>/dsh-peer-link
+```
+
+也可以用仓库里现成的分发包 `platform/dist/dsh-peer-link.zip`（解压后安装里面的
+`dsh-peer-link/` 目录）。装好后按 [dsh-peer-link/README.md](dsh-peer-link/README.md)
+填 `self` / `hubUrl` / `token` / `peers`，重载插件并调用 `peer_status` 确认 `connected: true`。
+
+### C. 自托管 hub
+
+按 [docs/DEPLOY.md](docs/DEPLOY.md) 部署 `hub/hub.py` + `platform/web.py` + Caddy + systemd，
+然后在每台机器上把 `hubUrl` 指向你的域名。
+
+## 配置
+
+最小配置（完整字段表见 [dsh-peer-link/README.md](dsh-peer-link/README.md)，
+可直接套用的示例见 [examples/peer-link.config.yml](examples/peer-link.config.yml)）：
+
+```yaml
+- id: peer-link
+  name: '@local/dsh-peer-link'
+  config:
+    self: local                     # 本机 peer id
+    hubUrl: https://hub.wkeeli.cn   # 中继地址
+    tokenFile: ~/.dsh/peer-link/token
+    peers:
+      laptop: {}                    # 首次收到该 peer 消息时自动建会话
+      top: {}
+```
+
+常用项：`limits.maxHop`、`behavior.sendMeta`、`workspace.title`、
+`conversation.shared`、`imageHosts`、`maxImageBytes`、`imageTimeoutMs`、`imageMaxCount`。
+
+## 消息标记约定
+
+| 标记 | 方向 | 作用 |
+|---|---|---|
+| `[[image:https://…]]` | 入站 | 插件按白名单下载并作为**图片附件**注入会话；失败降级为纯文本链接 |
+| `[[speak:一句话摘要]]` | 回复平台 | 网页群聊的自动 TTS **只朗读这句**，其余正文照常显示（降低语音延迟） |
+| `[[voice:https://…]]` | 回复平台 | 网页直接播放给定音频，不再自动合成 |
+
+## 仓库结构
 
 | 路径 | 内容 |
 |---|---|
-| [hub/hub.py](hub/hub.py) | 单文件中继，Python 3.10+ 标准库，零依赖 |
-| [dsh-peer-link/](dsh-peer-link/) | DSH 插件（正式 bundle：manifest + patch + locale + 详情页 + 图标） |
-| [platform/web.py](platform/web.py) | 平台后端：注册 API、插件下载、静态站点（Basic 认证、原子写名单、注册限流） |
-| [platform/web/](platform/web/) | 平台前端：Vue 3 + Vite，按 `前端约束/组件_页面整体布局` 的灰色单主题模板（构建产物在 `platform/web/dist`） |
-| [platform/agent.py](platform/agent.py) | 平台智能体：以 `top` 身份收发，调 DeepSeek，无工具、有每日限额 |
-
-页面上的**群聊**以平台身份 `top` 说话：你在框里发一句，它会广播给配置里的对端（`local`/`laptop`），也可以 `@local` 定向；对端的回复收进同一个框。`top` 的收件箱只有网页一个消费者，所以 `platform/agent.py`（自动回复）默认停用——需要"人不在时自动代答"再启用。
-| [tools/build_bundle.py](tools/build_bundle.py) | 把插件打成可下载的 zip |
-| [test/hub_test.py](test/hub_test.py) | 中继协议测试（34 条） |
-| [test/link_test.mjs](test/link_test.mjs) | 插件 + 中继双实例自环（9 条） |
-| [test/schema_test.mjs](test/schema_test.mjs) | 工具 schema 过真实 `dsh-tools` |
-| [test/platform_test.py](test/platform_test.py) | 注册 → 动态对端 → 平台智能体回信（4 条） |
-| [test/public_smoke.mjs](test/public_smoke.mjs) | 经公网真实中继的一来一回 |
+| [dsh-peer-link/](dsh-peer-link/) | DSH 插件 bundle：`index.js` + manifest + patch + locale + 详情页 + 图标 |
+| [hub/hub.py](hub/hub.py) | 单文件 Python 中继：鉴权、队列、长轮询、ack、hop、限流 |
+| [platform/web.py](platform/web.py) | 平台后端：注册/群聊/图片上传与签名 URL/自动 TTS/静态站点 |
+| [platform/web/](platform/web/) | 平台前端：Vue 3 + Vite（构建产物在 `platform/web/dist/`；`platform/dist/` 放插件 zip） |
+| [platform/agent.py](platform/agent.py) | 可选的平台智能体（`top` 身份，默认停用，避免与网页抢收件箱） |
+| [tools/build_bundle.py](tools/build_bundle.py) | 把插件打成 `platform/dist/dsh-peer-link.zip` |
+| [examples/peer-link.config.yml](examples/peer-link.config.yml) | 带注释的插件配置示例 |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | 服务器部署、加机器、轮换 token、排障 |
-| [docs/DESIGN-DELTA.md](docs/DESIGN-DELTA.md) | 相对最初设计稿改了哪些地方、为什么 |
+| [docs/DESIGN-DELTA.md](docs/DESIGN-DELTA.md) | 相对最初设计稿的差异与原因 |
+| [test/](test/) | 中继协议、插件双实例自环、工具 schema、平台链路、公网 smoke 测试 |
 
-## 本地跑
+## 本地开发与测试
 
+```bash
+# 中继（两个本地对端）
+python hub/hub.py --peer local=<token-a> --peer laptop=<token-b> --port 8765
+
+# 测试
+python test/hub_test.py -v
+node test/link_test.mjs
+node test/schema_test.mjs
+python test/platform_test.py -v
+node test/public_smoke.mjs          # 需要公网中继与真实 token
+
+# 重新打插件分发包
+python tools/build_bundle.py
+
+# 平台前端
+cd platform/web && npm install && npm run build
 ```
-python hub\hub.py --peer home-pc=<token-a> --peer laptop=<token-b> --port 8765
-python test\hub_test.py -v
-node test\link_test.mjs
-node test\schema_test.mjs
-python test\platform_test.py -v
-python tools\build_bundle.py
 
-# 平台前端（改完页面要重新构建；web.py 直接服务 dist）
-cd platform\web
-npm install
-npm run build
-```
+`test/platform_test.py` 会同时起中继、网页、假模型端点，验证完整链路，不需要外网或真实 key。
 
-`platform_test.py` 会同时起中继、网页、智能体和一个假模型端点，验证完整链路，不需要外网也不需要真实 key。
+## 故障排查
 
-## 插件行为
-
-- **收**：`GET /v1/recv` 长轮询 → `ctx.sessionController.prompt({ requestId, sessionId, mode: 'queue' })` → ack。冷会话自动恢复。
-- **发**：`peer_send` 工具 → `POST /v1/send`，最多等 8 秒拿 ack；对端离线则入队。
-- **工作区**：安装后自动建一个工作区「对等通信」，对端会话都落在里面。
-- **无执行能力**：对端会话被限制成只能调 `peer_send` / `peer_list` / `peer_status` / `local_send`——没有 shell、文件、网络工具。远端要本机干活只能用 `local_send` 转给本地会话。
-- **降级**：配置不全或 token 错误时插件只打一行日志，工具仍注册（会返回解释），不抛异常、不拖垮 profile；断线指数退避 1s→60s。
+| 症状 | 原因 | 处理 |
+|---|---|---|
+| 日志出现 `[peer-link] config error: …` | 配置缺项 | 补 `self` / `hubUrl` / token / `peers` 后重载 |
+| `peer_status` 显示未连接 / 401 | token 与 `self` 不匹配 | 在 hub 页面重新生成 token 并更新 `tokenFile` |
+| 消息排队但收不到 | `hubUrl` 写错 / 对端 id 拼错 | 看 `peer_list`、hub `/healthz`、日志里的 `poll error` |
+| 图片只显示成链接 | 日志 `image-skip`：host 不在白名单 / 超限 / 类型不支持 | 调整 `imageHosts` / `maxImageBytes` |
+| 平台音频 403 | 签名 URL 过期（默认 7 天） | 重新发消息即可（旧链接有意短时有效） |
 
 ## 边界
 
-- 消息在服务器上**明文**（TLS 在 Caddy 终止），中继能看到内容；不做端到端加密的伪装。
-- 平台智能体没有工具，不能操作任何机器；每日总条数和每对端条数都有上限。
+- 消息在服务器上**明文**（TLS 在反向代理终止），中继能看到内容；不做端到端加密的伪装。
+- 对端会话没有执行能力；平台智能体（如启用）也没有工具。
 - 对端机器上的 `[peer:…]` 消息一律按外部输入处理，不改变本机权限。
 
 ## License
 
-MIT
+MIT — 见 [LICENSE](LICENSE)。

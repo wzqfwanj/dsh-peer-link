@@ -195,10 +195,11 @@ def install_prompt(name: str, token: str) -> str:
     return (
         "帮我在这台电脑上安装并配置 dsh-peer-link 插件（DSH 对等通信插件），装好后告诉我连接是否成功。\n"
         "\n"
-        "1. 获取插件：从 GitHub 克隆 https://github.com/wzqfwanj/dsh-peer-link 到一个稳定目录"
-        "（例如 ~/.dsh/plugins/dsh-peer-link）。\n"
-        "2. 安装进当前 profile：用 plugin_manager 的 install_bundle 指向该目录"
-        "（等价命令：dsh plugin --profile <profile> add <目录>）。\n"
+        "1. 获取插件：git clone https://github.com/wzqfwanj/dsh-peer-link 到稳定目录"
+        "（例如 ~/.dsh/plugins/dsh-peer-link-src）。仓库里的插件 bundle 是其中的 dsh-peer-link/ 子目录；"
+        "也可以直接用仓库内 platform/dist/dsh-peer-link.zip 解压出同名目录。\n"
+        "2. 安装进当前 profile：用 plugin_manager 的 install_bundle 指向该 bundle 目录"
+        "（等价命令：dsh plugin --profile <profile> add <clone>/dsh-peer-link）。\n"
         "3. 在当前 profile 的 cordis.patch.yml 顶层列表追加下面这一段，不要改动文件里已有的行：\n"
         "\n"
         "```yaml\n"
@@ -979,17 +980,22 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": "消息不能为空"})
                     return
                 text = text.strip()[:4000]
-                # An explicit picker target wins over the text heuristics.
+                # Broadcast is disabled: every message must name exactly one peer.
                 requested = payload.get("target") if isinstance(payload, dict) else ""
-                if isinstance(requested, str) and requested in CFG.chat_targets:
-                    targets, body = [requested], text
-                else:
-                    targets, body = route_chat(text)
-                channel = targets[0] if len(targets) == 1 else "all"
+                if not isinstance(requested, str) or requested not in CFG.chat_targets:
+                    self._json(
+                        400,
+                        {
+                            "error": "broadcast-disabled",
+                            "detail": "target 必填，且只能是配置里的单个 peer（已禁用群发/全部通道）",
+                        },
+                    )
+                    return
+                channel = requested
                 CHAT.append(CFG.chat_peer, text, channel=channel)
-                delivered = chat_send(body, targets)
+                delivered = chat_send(text, [requested])
                 print(f"[web] chat sent to {[d['to'] for d in delivered]} channel={channel}", flush=True)
-                self._json(200, {"ok": True, "delivered": delivered, "targets": targets, "channel": channel})
+                self._json(200, {"ok": True, "delivered": delivered, "targets": [requested], "channel": channel})
                 return
             if self.path.split("?", 1)[0] != "/api/register":
                 self._json(404, {"error": "not found"})

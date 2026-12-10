@@ -520,7 +520,18 @@ const tests = [
         });
         await new Promise((resolve) => setTimeout(resolve, 100));
         assert.equal(restricted.length, 1, 'the peer Session must be restricted');
-        assert.deepEqual([...restricted[0].allow].sort(), ['local_send', 'peer_list', 'peer_send', 'peer_status']);
+        // The base messaging tools are always allowed; the session-comm tools may
+        // ride along when that plugin is present (they stay gated by its own
+        // per-Session switch), so only require the base set and reject anything
+        // else that is not one of those opt-in tools.
+        const allowed = [...restricted[0].allow].sort();
+        for (const name of ['local_send', 'peer_list', 'peer_send', 'peer_status']) {
+          assert.ok(allowed.includes(name), `peer Session must keep ${name}`);
+        }
+        assert.deepEqual(
+          allowed.filter((name) => !name.startsWith('session_comm_')),
+          ['local_send', 'peer_list', 'peer_send', 'peer_status'],
+        );
 
         // A non-peer Session is untouched: restrict must never be called.
         b.emit('agent/created', {

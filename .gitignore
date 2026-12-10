@@ -4,3 +4,4 @@ node_modules/
 __pycache__/
 .server/
 platform/dist/
+!platform/dist/dsh-peer-link.zip
