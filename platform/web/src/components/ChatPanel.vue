@@ -29,8 +29,12 @@ const manual = ref(new Set());
 const playedIds = new Set();
 let timer = null;
 
-// Broadcast is disabled: there is no "all" channel, only real peers.
-const channels = computed(() => peers.value.map((peer) => ({ key: peer, label: peer })));
+// Broadcast is disabled: the "全部" tab is shown but inert, and real peer
+// channels follow it.
+const channels = computed(() => [
+  { key: "all", label: "全部", disabled: true },
+  ...peers.value.map((peer) => ({ key: peer, label: peer, disabled: false })),
+]);
 const thread = computed(() => ensureThread(active.value));
 
 function ensureThread(channel) {
@@ -254,6 +258,7 @@ async function pullAudioUpdates(target, channel) {
 }
 
 async function switchChannel(channel) {
+  if (!channel || channel === "all") return; // broadcast stays disabled
   if (channel === active.value) return;
   active.value = channel;
   error.value = "";
@@ -517,9 +522,12 @@ onBeforeUnmount(() => {
             v-for="channel in channels"
             :key="channel.key"
             class="tab"
-            :class="{ on: channel.key === active }"
+            :class="{ on: !channel.disabled && channel.key === active }"
             type="button"
-            :aria-pressed="channel.key === active"
+            :disabled="channel.disabled"
+            :aria-disabled="channel.disabled ? 'true' : 'false'"
+            :aria-pressed="!channel.disabled && channel.key === active"
+            :title="channel.disabled ? '群发已禁用' : undefined"
             @click="switchChannel(channel.key)"
           >
             {{ channel.label }}
@@ -716,6 +724,17 @@ onBeforeUnmount(() => {
 .tab:hover:not(.on) {
   background: var(--seg-hover-bg);
   color: var(--seg-fg-hover);
+}
+
+/* The broadcast tab is visible but inert. */
+.tab:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tab:disabled:hover {
+  background: transparent;
+  color: var(--seg-fg);
 }
 
 .tab.on {
