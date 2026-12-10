@@ -22,6 +22,7 @@ HUB_URL            public hub URL used in the generated snippet (default https:/
 from __future__ import annotations
 
 import base64
+import asyncio
 import hashlib
 import hmac
 import json
@@ -29,6 +30,7 @@ import os
 import re
 import secrets
 import sqlite3
+import struct
 import sys
 import threading
 import time
@@ -98,6 +100,29 @@ class Config:
             self.image_ttl = max(60, int(env("IMAGE_TTL_SECONDS", "604800") or "604800"))
         except ValueError:
             self.image_ttl = 604800
+        # Server-side TTS for inbound peer messages (Qwen-Omni-Realtime).
+        self.dashscope_key = env("DASHSCOPE_API_KEY")
+        self.dashscope_workspace = env("DASHSCOPE_WORKSPACE_ID")
+        self.tts_model = env("TTS_MODEL", "qwen3.5-omni-plus-realtime")
+        self.tts_voice = env("TTS_VOICE", "Tina")
+        try:
+            self.tts_max_chars = max(20, int(env("TTS_MAX_CHARS", "600") or "600"))
+        except ValueError:
+            self.tts_max_chars = 600
+        try:
+            self.tts_timeout = max(5, int(env("TTS_TIMEOUT_SECONDS", "45") or "45"))
+        except ValueError:
+            self.tts_timeout = 45
+        self.audio_dir = Path(env("AUDIO_DIR", "/opt/dsh-peer-platform/data/audio")).resolve()
+        self.audio_secret = env("AUDIO_SIGN_SECRET")
+        try:
+            self.audio_ttl = max(60, int(env("AUDIO_TTL_SECONDS", "604800") or "604800"))
+        except ValueError:
+            self.audio_ttl = 604800
+
+    @property
+    def tts_enabled(self) -> bool:
+        return bool(self.dashscope_key and self.dashscope_workspace and self.audio_secret)
 
 
 CFG = Config()
@@ -365,6 +390,129 @@ def image_signature(name: str, exp: int) -> str:
     return hmac.new(CFG.image_secret.encode("utf-8"), f"{name}.{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+AUDIO_NAME_RE = re.compile(r"^\d+\.wav$")
+
+
+def audio_signature(name: str, exp: int) -> str:
+    if not CFG.audio_secret:
+        return ""
+    return hmac.new(CFG.audio_secret.encode("utf-8"), f"{name}.{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def pcm_to_wav(pcm: bytes, rate: int = 24000) -> bytes:
+    """Wrap 24 kHz mono 16-bit PCM into a WAV container."""
+    return (
+        struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF",
+            36 + len(pcm),
+            b"WAVE",
+            b"fmt ",
+            16,
+            1,
+            1,
+            rate,
+            rate * 2,
+            2,
+            16,
+            b"data",
+            len(pcm),
+        )
+        + pcm
+    )
+
+
+def speech_text(text: str) -> str:
+    """Drop markup that should not be read aloud, then clamp the length."""
+    cleaned = IMAGE_MARK_RE.sub(" ", text)
+    cleaned = VOICE_MARK_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"\[\[[^\]]*\]\]", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[: CFG.tts_max_chars]
+
+
+async def synthesize_pcm(text: str) -> bytes:
+    """One short Qwen-Omni-Realtime turn, returning raw PCM bytes."""
+    import websockets  # imported lazily so a missing dep only disables TTS
+
+    url = (
+        f"wss://{CFG.dashscope_workspace}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime"
+        f"?model={CFG.tts_model}"
+    )
+    session = {
+        "modalities": ["text", "audio"],
+        "voice": CFG.tts_voice,
+        "audio": {"output": {"format": {"type": "pcm", "sample_rate": 24000}}},
+        "instructions": "你是一个纯朗读器，只把用户给到的文字原样朗读出来，不要增加、删减或改写任何内容。",
+        "turn_detection": None,
+    }
+    pcm = bytearray()
+    deadline = time.time() + CFG.tts_timeout
+    async with websockets.connect(
+        url,
+        additional_headers={"Authorization": f"Bearer {CFG.dashscope_key}"},
+        max_size=None,
+        open_timeout=10,
+    ) as socket:
+        while time.time() < deadline:
+            remaining = max(1.0, min(10.0, deadline - time.time()))
+            raw = await asyncio.wait_for(socket.recv(), timeout=remaining)
+            event = json.loads(raw)
+            kind = event.get("type")
+            if kind == "session.created":
+                await socket.send(json.dumps({"type": "session.update", "session": session}))
+            elif kind == "session.updated":
+                await socket.send(
+                    json.dumps(
+                        {
+                            "type": "conversation.item.create",
+                            "item": {
+                                "type": "message",
+                                "role": "user",
+                                "content": [{"type": "input_text", "text": text}],
+                            },
+                        }
+                    )
+                )
+                await socket.send(json.dumps({"type": "response.create"}))
+            elif kind == "response.audio.delta":
+                pcm += base64.b64decode(event.get("delta", ""))
+            elif kind == "response.done":
+                break
+            elif kind == "error":
+                raise RuntimeError(f"realtime error: {json.dumps(event, ensure_ascii=False)[:300]}")
+    return bytes(pcm)
+
+
+def tts_worker(message_id: int) -> None:
+    """Synthesize one stored peer message and attach the signed WAV to it."""
+    started = time.time()
+    try:
+        message = CHAT.get(message_id)
+        if not message:
+            return
+        raw_text = str(message.get("text") or "")
+        if voice_url_of(raw_text):
+            return  # an explicit [[voice:URL]] marker wins; nothing to synthesize
+        text = speech_text(raw_text)
+        if not text:
+            return
+        pcm = asyncio.run(synthesize_pcm(text))
+        if not pcm:
+            print(f"[tts] id={message_id} produced no audio", flush=True)
+            return
+        wav = pcm_to_wav(pcm)
+        name = f"{message_id}.wav"
+        CFG.audio_dir.mkdir(parents=True, exist_ok=True)
+        (CFG.audio_dir / name).write_bytes(wav)
+        exp = int(time.time()) + CFG.audio_ttl
+        url = f"/api/voice/{name}?exp={exp}&sig={audio_signature(name, exp)}"
+        CHAT.set_audio_url(message_id, url)
+        print(f"[tts] id={message_id} ok {len(wav)} bytes in {time.time() - started:.2f}s", flush=True)
+    except Exception as exc:  # noqa: BLE001 - TTS must never break the chat
+        print(f"[tts] id={message_id} failed after {time.time() - started:.2f}s: {exc!r}", flush=True)
+
+
 class Chat:
     """Group messages, persisted in SQLite when a database path is configured.
 
@@ -394,11 +542,15 @@ class Chat:
                 "text TEXT NOT NULL,"
                 "at REAL NOT NULL,"
                 "audio_url TEXT,"
+                "audio_updated_at REAL,"
                 "image_url TEXT,"
                 "channel TEXT NOT NULL DEFAULT 'all')"
             )
             self.db.commit()
             columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
+            if "audio_updated_at" not in columns:
+                self.db.execute("ALTER TABLE messages ADD COLUMN audio_updated_at REAL")
+                self.db.commit()
             if "image_url" not in columns:
                 self.db.execute("ALTER TABLE messages ADD COLUMN image_url TEXT")
                 self.db.commit()
@@ -414,28 +566,27 @@ class Chat:
             print(f"[web] chat persistence disabled: {exc!r}", flush=True)
             self.db = None
 
-    def _append_memory(self, sender: str, text: str, at: float, channel: str) -> None:
+    def _append_memory(self, sender: str, text: str, at: float, channel: str) -> dict[str, Any]:
         self.index += 1
-        self.messages.append(
-            {
-                "id": self.index,
-                "from": sender,
-                "text": text,
-                "at": at,
-                "audioUrl": voice_url_of(text),
-                "imageUrl": image_url_of(text),
-                "channel": channel,
-            }
-        )
+        record = {
+            "id": self.index,
+            "from": sender,
+            "text": text,
+            "at": at,
+            "audioUrl": voice_url_of(text),
+            "imageUrl": image_url_of(text),
+            "channel": channel,
+        }
+        self.messages.append(record)
         if len(self.messages) > self.keep:
             self.messages = self.messages[-self.keep:]
+        return record
 
-    def append(self, sender: str, text: str, at: float | None = None, channel: str = "all") -> None:
+    def append(self, sender: str, text: str, at: float | None = None, channel: str = "all") -> dict[str, Any]:
         moment = float(at or time.time())
         with self.lock:
             if self.db is None:
-                self._append_memory(sender, text, moment, channel)
-                return
+                return self._append_memory(sender, text, moment, channel)
             try:
                 cursor = self.db.execute(
                     "INSERT INTO messages(sender, text, at, audio_url, image_url, channel) VALUES(?,?,?,?,?,?)",
@@ -446,7 +597,88 @@ class Chat:
                 self.db.commit()
             except sqlite3.Error as exc:
                 print(f"[web] chat write failed: {exc!r}", flush=True)
-                self._append_memory(sender, text, moment, channel)
+                return self._append_memory(sender, text, moment, channel)
+            return {
+                "id": self.index,
+                "from": sender,
+                "text": text,
+                "at": moment,
+                "audioUrl": voice_url_of(text),
+                "imageUrl": image_url_of(text),
+                "channel": channel,
+            }
+
+    def get(self, message_id: int) -> dict[str, Any] | None:
+        with self.lock:
+            if self.db is not None:
+                try:
+                    row = self.db.execute(
+                        "SELECT id, sender, text, at, audio_url, image_url, channel FROM messages WHERE id = ?",
+                        (message_id,),
+                    ).fetchone()
+                    if row is None:
+                        return None
+                    return {
+                        "id": row[0],
+                        "from": row[1],
+                        "text": row[2],
+                        "at": row[3],
+                        "audioUrl": row[4],
+                        "imageUrl": row[5],
+                        "channel": row[6],
+                    }
+                except sqlite3.Error as exc:
+                    print(f"[web] chat read failed: {exc!r}", flush=True)
+            for message in self.messages:
+                if message["id"] == message_id:
+                    return message
+            return None
+
+    def set_audio_url(self, message_id: int, url: str) -> None:
+        moment = time.time()
+        with self.lock:
+            if self.db is None:
+                for message in self.messages:
+                    if message["id"] == message_id:
+                        message["audioUrl"] = url
+                        message["audioUpdatedAt"] = moment
+                return
+            try:
+                self.db.execute(
+                    "UPDATE messages SET audio_url = ?, audio_updated_at = ? WHERE id = ?",
+                    (url, moment, message_id),
+                )
+                self.db.commit()
+            except sqlite3.Error as exc:
+                print(f"[web] chat audio update failed: {exc!r}", flush=True)
+
+    def audio_updates(self, channel: str, since_ts: float) -> dict[str, Any]:
+        now = time.time()
+        with self.lock:
+            if self.db is not None:
+                try:
+                    rows = self.db.execute(
+                        "SELECT id, audio_url, audio_updated_at FROM messages"
+                        " WHERE channel = ? AND audio_url IS NOT NULL AND audio_updated_at IS NOT NULL"
+                        " AND audio_updated_at > ? ORDER BY id ASC LIMIT 200",
+                        (channel, float(since_ts)),
+                    ).fetchall()
+                    return {
+                        "channel": channel,
+                        "now": now,
+                        "updates": [{"id": row[0], "url": row[1], "ts": row[2]} for row in rows],
+                    }
+                except sqlite3.Error as exc:
+                    print(f"[web] audio update read failed: {exc!r}", flush=True)
+            updates = [
+                {"id": m["id"], "url": m["audioUrl"], "ts": m.get("audioUpdatedAt", 0)}
+                for m in self.messages
+                if m["channel"] == channel
+                and m["audioUrl"]
+                and m.get("audioUpdatedAt")
+                and m["audioUpdatedAt"] > since_ts
+            ]
+            return {"channel": channel, "now": now, "updates": updates[:200]}
 
     def since(self, index: int, channel: str = "all") -> dict[str, Any]:
         index = max(0, index)
@@ -460,6 +692,7 @@ class Chat:
                     ).fetchall()
                     return {
                         "channel": channel,
+                        "now": time.time(),
                         "index": rows[-1][0] if rows else index,
                         "messages": [
                             {
@@ -479,6 +712,7 @@ class Chat:
             rows = [m for m in self.messages if m["channel"] == channel and m["id"] > index][:500]
             return {
                 "channel": channel,
+                "now": time.time(),
                 "index": rows[-1]["id"] if rows else index,
                 "messages": rows,
             }
@@ -518,12 +752,21 @@ def chat_poller() -> None:
             ids = []
             for message in payload.get("messages") or []:
                 sender = str(message.get("from") or "?")
-                CHAT.append(
+                record = CHAT.append(
                     sender,
                     str(message.get("text") or ""),
                     message.get("ts"),
                     channel=sender if sender != CFG.chat_peer else "all",
                 )
+                # Text lands first; the voice is attached by a background worker so
+                # a slow TTS call never delays the message itself.
+                if (
+                    record
+                    and CFG.tts_enabled
+                    and sender != CFG.chat_peer
+                    and str(record.get("text") or "").strip()
+                ):
+                    threading.Thread(target=tts_worker, args=(record["id"],), daemon=True).start()
                 ids.append(message.get("id"))
             if ids:
                 try:
@@ -660,7 +903,19 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/images/"):
                 self._serve_image(path)
                 return
+            if path.startswith("/api/voice/"):
+                self._serve_voice(path)
+                return
             if not self._require_auth():
+                return
+            if path == "/api/audio_updates":
+                query = parse_qs(urlparse(self.path).query)
+                channel = (query.get("channel", ["all"])[0] or "all").strip()
+                try:
+                    since_ts = float(query.get("since_ts", ["0"])[0])
+                except ValueError:
+                    since_ts = 0.0
+                self._json(200, CHAT.audio_updates(channel, since_ts))
                 return
             if path == "/api/chat":
                 query = parse_qs(urlparse(self.path).query)
@@ -865,6 +1120,35 @@ class Handler(BaseHTTPRequestHandler):
         media = CONTENT_TYPES.get("." + name.rsplit(".", 1)[-1], "application/octet-stream")
         self._send(200, target.read_bytes(), media, {"Cache-Control": "private, max-age=3600"})
 
+    def _serve_voice(self, path: str) -> None:
+        """Serve one signed auto-TTS WAV; unsigned or expired URLs are refused."""
+        query = parse_qs(urlparse(self.path).query)
+        name = path.rsplit("/", 1)[-1]
+        try:
+            exp = int(query.get("exp", ["0"])[0])
+        except ValueError:
+            exp = 0
+        signature = (query.get("sig", [""])[0] or "").strip()
+        if not AUDIO_NAME_RE.match(name) or not CFG.audio_secret:
+            self._json(403, {"error": "forbidden"})
+            return
+        if exp < int(time.time()):
+            self._json(403, {"error": "expired"})
+            return
+        if not signature or not hmac.compare_digest(audio_signature(name, exp), signature):
+            self._json(403, {"error": "forbidden"})
+            return
+        target = (CFG.audio_dir / name).resolve()
+        try:
+            target.relative_to(CFG.audio_dir)
+        except ValueError:
+            self._json(403, {"error": "forbidden"})
+            return
+        if not target.is_file():
+            self._json(404, {"error": "not found"})
+            return
+        self._send(200, target.read_bytes(), "audio/wav", {"Cache-Control": "private, max-age=3600"})
+
 
 def main() -> int:
     try:
@@ -887,6 +1171,7 @@ def main() -> int:
                 "hub": CFG.hub_url,
                 "chat_peer": CFG.chat_peer,
                 "chat_targets": CFG.chat_targets,
+                "tts": CFG.tts_enabled,
             },
             ensure_ascii=False,
         ),

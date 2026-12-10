@@ -183,3 +183,20 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   配置项 `imageHosts` / `maxImageBytes`（默认 5MB）/ `imageTimeoutMs`（默认 10s）/ `imageMaxCount`（默认 3）；
   下载失败保留链接、降级为纯文本。禁私网/localhost、禁跨主机重定向、按魔数判类型。
 - 已知边界：签名 URL 有有效期（默认 7 天），过期后旧消息里的图片链接会 403；图片正文仍保留在消息里。
+
+
+## 入站消息自动 TTS（web.py）
+
+- 触发：web.py 从 hub 收到 sender != top 的 peer 消息时，先立即入库（audio_url 为空），再起后台线程合成语音，
+  成功后 UPDATE 该行 audio_url 与 audio_updated_at。TTS 失败只记日志，不影响聊天。
+- 模型/音色：`TTS_MODEL`（默认 qwen3.5-omni-plus-realtime）、`TTS_VOICE`（默认 Tina），走
+  `wss://{DASHSCOPE_WORKSPACE_ID}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime`，输出 PCM 24k 单声道 16bit 后包成 WAV。
+- 依赖：服务器 Python 3.12 已带 `websockets`（当前 17.4），无需 pip；缺依赖时只禁用 TTS。
+- 环境变量（/etc/dsh-peer-platform/web.env，权限 640 root:dsh-peer）：`DASHSCOPE_API_KEY`、`DASHSCOPE_WORKSPACE_ID`
+  （来自本机 ~/.bailian/config.json）、`TTS_MAX_CHARS`、`TTS_TIMEOUT_SECONDS`、`AUDIO_DIR`、`AUDIO_SIGN_SECRET`、`AUDIO_TTL_SECONDS`。
+- 存储：`/opt/dsh-peer-platform/data/audio/<message_id>.wav`（ReadWritePaths 已覆盖 data 目录）。
+- 读取：`GET /api/voice/<id>.wav?exp=<ts>&sig=<hmac>`，签名 = HMAC-SHA256(`<file>.<exp>`, `AUDIO_SIGN_SECRET`)；
+  无签名/错签/过期 → 403；Caddy 对 `/api/voice/*` 免 SSO，便于本机 DSH/播放器直接取。
+- 轻量轮询：`GET /api/audio_updates?channel=<ch>&since_ts=<ts>` → 返回该通道自 since_ts 之后 audio_url 有更新的
+  {id,url,ts} 列表与服务器 now；前端 800ms 轮询，把 audioUrl 挂到已渲染消息上，非首屏历史且当前通道才自动播。
+- 兼容：正文里的 `[[voice:URL]]` 标记优先（有标记就不自动合成）；图片、通道隔离、语音播放逻辑不变。

@@ -25,6 +25,8 @@ const queue = ref([]);
 const blocked = ref(new Set());
 const failed = ref(new Set());
 const manual = ref(new Set());
+/** message ids already queued for autoplay, so a late TTS update never replays */
+const playedIds = new Set();
 let timer = null;
 
 const channels = computed(() => [
@@ -41,6 +43,7 @@ function ensureThread(channel) {
       loaded: false,
       draft: "",
       seen: new Set(),
+      audioSince: 0,
     };
   }
   return threads[channel];
@@ -131,18 +134,28 @@ function appendMessage(target, channel, message, historical) {
   target.seen.add(key);
   const { body, voice } = splitVoice(String(message.text ?? ""));
   const { body: text, images } = splitImages(body);
+  const audioUrl = typeof message.audioUrl === "string" ? message.audioUrl : "";
+  const voiceUrl = voice || audioUrl;
   target.messages.push({
     key,
+    id: message.id,
     channel,
     from: message.from,
     at: message.at,
     body: text,
-    voice,
+    voice: voiceUrl,
     images,
     historical,
   });
-  if (voice && !historical && channel === active.value) queue.value.push(key);
+  if (voiceUrl && !historical) queueVoice(message.id, key);
   return true;
+}
+
+/** Queue one autoplay attempt per message id. */
+function queueVoice(id, key) {
+  if (id === undefined || playedIds.has(id)) return;
+  playedIds.add(id);
+  queue.value.push(key);
 }
 
 function stopAudio() {
@@ -172,6 +185,7 @@ async function loadChannel(channel) {
     if (Array.isArray(payload.targets)) peers.value = payload.targets;
     for (const message of payload.messages || []) appendMessage(target, channel, message, true);
     target.since = typeof payload.index === "number" ? payload.index : 0;
+    target.audioSince = typeof payload.now === "number" ? payload.now : Date.now() / 1000;
     target.loaded = true;
     scrollDown();
   } catch {
@@ -197,8 +211,35 @@ async function pollChannel(channel) {
       await nextTick();
       pump();
     }
+    await pullAudioUpdates(target, channel);
   } catch {
     // network hiccup: the next tick retries
+  }
+}
+
+/** Pick up late auto-TTS results and attach them to already-rendered messages. */
+async function pullAudioUpdates(target, channel) {
+  try {
+    const response = await fetch(
+      `api/audio_updates?channel=${encodeURIComponent(channel)}&since_ts=${target.audioSince || 0}`,
+    );
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (typeof payload.now === "number") target.audioSince = payload.now;
+    let changed = false;
+    for (const update of payload.updates || []) {
+      const message = target.messages.find((item) => item.id === update.id);
+      if (!message || message.voice || !update.url) continue;
+      message.voice = update.url;
+      changed = true;
+      if (channel === active.value && !message.historical) queueVoice(message.id, message.key);
+    }
+    if (changed && channel === active.value) {
+      await nextTick();
+      pump();
+    }
+  } catch {
+    // next poll retries
   }
 }
 
@@ -256,6 +297,7 @@ function playNow(message) {
   const element = audioEls.get(message.key);
   if (!element) return;
   if (playing.value === message.key) return;
+  if (message.id !== undefined) playedIds.add(message.id);
   manual.value.add(message.key);
   refreshSets();
   const played = element.play();
