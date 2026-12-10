@@ -27,10 +27,6 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
       <ChatPanel />
 
       <h2>接入新机器</h2>
-      <p>
-        给这台机器起个名字，生成一段安装提示词；把它整段复制给你的 DSH，
-        它会自己装好插件、写好配置并连上中继。
-      </p>
 
       <InstallPrompt />
     </div>

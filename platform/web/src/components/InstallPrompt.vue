@@ -62,7 +62,6 @@ async function copy() {
         {{ busy ? "生成中…" : "生成安装提示词" }}
       </button>
     </form>
-    <p class="hint">小写字母、数字和短横线，3–24 个字符；名字只用于对端识别。</p>
 
     <p v-if="error" class="error">{{ error }}</p>
 

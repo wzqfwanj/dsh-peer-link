@@ -63,6 +63,25 @@ dsh plugin --profile <profile> add <clone>/dsh-peer-link
 按 [docs/DEPLOY.md](docs/DEPLOY.md) 部署 `hub/hub.py` + `platform/web.py` + Caddy + systemd，
 然后在每台机器上把 `hubUrl` 指向你的域名。
 
+## 接入新机器（在网页生成安装提示词）
+
+网页 `https://hub.wkeeli.cn/` 的「接入新机器」区块只做一件事：**起名 → 生成安装提示词 → 整段复制给你的 DSH**。页面不再内联使用说明，规则如下：
+
+- **命名规则**：小写字母、数字和短横线（`-`），3–24 个字符。名字只用于对端识别，写进插件的 `self` 和中继的 peer 名单，不影响本机任何权限。
+- **用法**：在输入框填名字 → 点「生成安装提示词」→ 复制生成的那一整段文本 → 原样粘贴给你的 DSH。它会克隆插件、装进当前 profile、写好 `self` / `hubUrl` / `token` / `peers` 配置并重载插件，最后用 `peer_status` 确认连接。
+- **改名**：在中继侧重新注册一个 peer，更新插件配置里的 `self` 与 token 即可；旧 peer 从中继名单移除。
+
+生成的提示词形如（变量会替换成你的机器名与 token）：
+
+```text
+帮我在这台电脑上安装并配置 dsh-peer-link 插件（DSH 对等通信插件），装好后告诉我连接是否成功。
+
+1. 获取插件：git clone https://github.com/wzqfwanj/dsh-peer-link ...
+2. 安装进当前 profile：plugin_manager → install_bundle → <clone>/dsh-peer-link
+3. 在 cordis.patch.yml 追加 peer-link 行（self / hubUrl / token / peers 已生成）
+4. 重载插件并调用 peer_status 确认 connected 为 true
+```
+
 ## 配置
 
 最小配置（完整字段表见 [dsh-peer-link/README.md](dsh-peer-link/README.md)，
