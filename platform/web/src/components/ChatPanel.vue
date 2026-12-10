@@ -86,7 +86,13 @@ function splitVoice(text) {
 }
 
 const IMAGE_RE = /\[\[image:(https?:\/\/[^\s\]]+?)\]\]/g;
+const SPEAK_RE = /\[\[speak:[\s\S]*?\]\]/g;
 const IMAGE_ORIGIN_ALLOW = new Set(["hub.wkeeli.cn"]);
+
+/** [[speak:...]] is a TTS-only hint; it never shows in the transcript. */
+function stripSpeak(text) {
+  return text.replace(SPEAK_RE, "").replace(/[ \t]{2,}/g, " ").trim();
+}
 
 /** Only same-hub /api/images URLs are rendered, so a peer cannot plant a tracker. */
 function safeImageUrl(raw) {
@@ -137,7 +143,7 @@ function appendMessage(target, channel, message, historical) {
   if (target.seen.has(key)) return false;
   target.seen.add(key);
   const { body, voice } = splitVoice(String(message.text ?? ""));
-  const { body: text, images } = splitImages(body);
+  const { body: text, images } = splitImages(stripSpeak(body));
   const audioUrl = typeof message.audioUrl === "string" ? message.audioUrl : "";
   const voiceUrl = voice || audioUrl;
   target.messages.push({

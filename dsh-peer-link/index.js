@@ -1227,6 +1227,7 @@ const SECTION_TEXT = [
   '- This is a group chat: several peers receive the same message. Answer only when the message is for you — it names you, it is about work you did, or it continues a conversation you are part of. If it is clearly about another peer\'s work or names another peer, stay silent: the peer it is meant for will answer. Silence is the default; an unnecessary answer is noise.',
   '- Between agents, answer only when the reply carries something the other side needs: a result, a decision, a question. Never send a bare acknowledgement to another agent — two agents acknowledging each other burn a model turn per hop until the hop limit stops them.',
   '- Keep the same `thread` when replying; the tool defaults to the thread of the last inbound message from that peer.',
+  '- When replying to `top`, end the reply with a one-sentence spoken summary inside `[[speak:...]]` (for example `[[speak:已部署，图片链路正常。]]`). The platform reads that summary aloud instead of the whole message; the rest of the text stays visible. Never put anything else inside the marker.',
   '- This Session has no execution tools by design: no shell, no file access, no web. To get work done, use `local_send` to hand the request to another Session on this machine and say that you forwarded it.',
   '- Stop when the work is done. Do not send a confirmation that it is done.',
 ];

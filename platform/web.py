@@ -110,6 +110,10 @@ class Config:
         except ValueError:
             self.tts_max_chars = 600
         try:
+            self.tts_fallback_chars = max(20, int(env("TTS_FALLBACK_CHARS", "120") or "120"))
+        except ValueError:
+            self.tts_fallback_chars = 120
+        try:
             self.tts_timeout = max(5, int(env("TTS_TIMEOUT_SECONDS", "45") or "45"))
         except ValueError:
             self.tts_timeout = 45
@@ -214,6 +218,7 @@ def install_prompt(name: str, token: str) -> str:
 
 
 VOICE_MARK_RE = re.compile(r"\n?\[\[voice:(https://[^\s\]]+?)\]\]\s*$")
+SPEAK_MARK_RE = re.compile(r"\[\[speak:(.*?)\]\]", re.S)
 IMAGE_MARK_RE = re.compile(r"\[\[image:(https?://[^\s\]]+?)\]\]")
 
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
@@ -422,13 +427,23 @@ def pcm_to_wav(pcm: bytes, rate: int = 24000) -> bytes:
     )
 
 
-def speech_text(text: str) -> str:
-    """Drop markup that should not be read aloud, then clamp the length."""
-    cleaned = IMAGE_MARK_RE.sub(" ", text)
+def speech_text(text: str) -> tuple[str, str]:
+    """Pick what to read aloud and clamp it.
+
+    A `[[speak:...]]` marker is the spoken version of the message (short by
+    design); when absent the plain body is spoken, truncated to
+    `TTS_FALLBACK_CHARS` so a long message cannot block the voice for seconds.
+    """
+    match = SPEAK_MARK_RE.search(text)
+    source = "speak" if match else "body"
+    raw = match.group(1) if match else text
+    cleaned = IMAGE_MARK_RE.sub(" ", raw)
     cleaned = VOICE_MARK_RE.sub(" ", cleaned)
+    cleaned = SPEAK_MARK_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\[\[[^\]]*\]\]", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned[: CFG.tts_max_chars]
+    limit = CFG.tts_max_chars if match else CFG.tts_fallback_chars
+    return cleaned[:limit], source
 
 
 async def synthesize_pcm(text: str) -> bytes:
@@ -494,7 +509,7 @@ def tts_worker(message_id: int) -> None:
         raw_text = str(message.get("text") or "")
         if voice_url_of(raw_text):
             return  # an explicit [[voice:URL]] marker wins; nothing to synthesize
-        text = speech_text(raw_text)
+        text, source = speech_text(raw_text)
         if not text:
             return
         pcm = asyncio.run(synthesize_pcm(text))
@@ -508,7 +523,11 @@ def tts_worker(message_id: int) -> None:
         exp = int(time.time()) + CFG.audio_ttl
         url = f"/api/voice/{name}?exp={exp}&sig={audio_signature(name, exp)}"
         CHAT.set_audio_url(message_id, url)
-        print(f"[tts] id={message_id} ok {len(wav)} bytes in {time.time() - started:.2f}s", flush=True)
+        print(
+            f"[tts] id={message_id} ok {len(wav)} bytes in {time.time() - started:.2f}s"
+            f" source={source} spoken={len(text)}",
+            flush=True,
+        )
     except Exception as exc:  # noqa: BLE001 - TTS must never break the chat
         print(f"[tts] id={message_id} failed after {time.time() - started:.2f}s: {exc!r}", flush=True)
 

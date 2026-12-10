@@ -200,3 +200,8 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
 - 轻量轮询：`GET /api/audio_updates?channel=<ch>&since_ts=<ts>` → 返回该通道自 since_ts 之后 audio_url 有更新的
   {id,url,ts} 列表与服务器 now；前端 800ms 轮询，把 audioUrl 挂到已渲染消息上，非首屏历史且当前通道才自动播。
 - 兼容：正文里的 `[[voice:URL]]` 标记优先（有标记就不自动合成）；图片、通道隔离、语音播放逻辑不变。
+
+- 朗读内容：正文里的 `[[speak:一句摘要]]` 只影响朗读，不显示。有该标记时只合成标记内文字（长度上限 TTS_MAX_CHARS），
+  没有时退化为朗读正文并截断到 `TTS_FALLBACK_CHARS`（默认 120 字），以降低长消息的语音延迟。
+  入库正文保留原始文本（含 `[[speak:...]]`），前端渲染时与 `[[voice:]]`/`[[image:]]` 一样剥掉该标记。
+  约定：agent 回复 top 时在结尾追加 `[[speak:一句摘要]]` 控制语音（peer-link 的系统提示已写入该约定）。
