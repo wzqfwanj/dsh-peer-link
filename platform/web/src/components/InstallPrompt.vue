@@ -1,25 +1,27 @@
 <script setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 const name = ref("");
-const busy = ref(false);
-const error = ref("");
 const prompt = ref("");
-const copied = ref(false);
+const busy = ref(false);
+const copying = ref(false);
+const error = ref("");
+
+const generated = computed(() => prompt.value !== "");
 
 async function generate() {
-  error.value = "";
-  prompt.value = "";
-  if (!name.value.trim()) {
+  const value = name.value.trim();
+  if (!value) {
     error.value = "先给这台机器起个名字";
     return;
   }
   busy.value = true;
+  error.value = "";
   try {
     const response = await fetch("api/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: name.value.trim() }),
+      body: JSON.stringify({ name: value }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -37,20 +39,31 @@ async function generate() {
 async function copy() {
   try {
     await navigator.clipboard.writeText(prompt.value);
-    copied.value = true;
-    setTimeout(() => {
-      copied.value = false;
-    }, 1500);
   } catch {
     error.value = "浏览器不允许自动复制，请手动全选复制";
+    return;
   }
+  error.value = "";
+  copying.value = true;
+  setTimeout(() => {
+    copying.value = false;
+    // Back to the name input; the button becomes 生成 again for a retry.
+    prompt.value = "";
+  }, 1500);
+}
+
+function act() {
+  if (busy.value || copying.value) return;
+  if (generated.value) copy();
+  else generate();
 }
 </script>
 
 <template>
   <div class="install">
-    <form class="row" @submit.prevent="generate">
+    <form class="row" @submit.prevent="act">
       <input
+        v-if="!generated"
         v-model="name"
         class="input"
         type="text"
@@ -58,22 +71,21 @@ async function copy() {
         placeholder="先给这台机器起个名字，例如 office-pc"
         :disabled="busy"
       />
-      <button class="btn" type="submit" :disabled="busy">
-        {{ busy ? "生成中…" : "生成" }}
+      <input
+        v-else
+        class="input readonly"
+        type="text"
+        :value="prompt"
+        :title="prompt"
+        readonly
+        aria-label="安装提示词（悬停查看全文）"
+      />
+      <button class="btn" type="button" :disabled="busy || copying" @click="act">
+        {{ busy ? "生成中…" : copying ? "已复制" : generated ? "复制" : "生成" }}
       </button>
     </form>
 
     <p v-if="error" class="error">{{ error }}</p>
-
-    <div v-if="prompt">
-      <div class="bar">
-        <span class="hint">把下面整段复制给你的 DSH</span>
-        <button class="btn small" type="button" @click="copy">
-          {{ copied ? "已复制" : "复制" }}
-        </button>
-      </div>
-      <pre><code>{{ prompt }}</code></pre>
-    </div>
   </div>
 </template>
 
@@ -82,11 +94,11 @@ async function copy() {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
-  margin: 14px 0 8px;
+  margin: 0;
 }
 
 .input {
-  flex: 1 1 220px;
+  flex: 1 1 200px;
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--line);
@@ -94,6 +106,14 @@ async function copy() {
   background: transparent;
   color: var(--fg);
   font: inherit;
+}
+
+.input.readonly {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
 }
 
 .input::placeholder {
@@ -112,6 +132,7 @@ async function copy() {
   background: transparent;
   color: var(--fg);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -125,29 +146,11 @@ async function copy() {
   cursor: default;
 }
 
-.btn.small {
-  padding: 4px 12px;
-  font-size: 12px;
-}
-
-.hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 20px 0 8px;
-}
-
 .error {
-  margin: 14px 0 0;
+  margin: 10px 0 0;
   color: var(--fg);
   border-left: 2px solid var(--fg);
   padding-left: 10px;
+  font-size: 13px;
 }
 </style>

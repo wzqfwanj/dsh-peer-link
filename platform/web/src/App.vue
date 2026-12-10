@@ -231,28 +231,6 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.dialog :deep(.row) {
-  margin: 0 0 10px;
-}
-
-.dialog :deep(pre) {
-  max-height: 180px;
-  overflow: auto;
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--hover);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.dialog :deep(pre code) {
-  padding: 0;
-  background: transparent;
-  font-size: 12px;
-}
-
 /* Transition: fade the overlay, nudge the card. */
 .modal-enter-active,
 .modal-leave-active {
