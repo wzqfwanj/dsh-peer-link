@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
 .chatArea {
   display: flex;
   justify-content: center;
-  padding-top: 24px;
+  padding-top: 40px;
 }
 
 /* ---------- admin dialog ---------- */
@@ -270,6 +270,10 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .navActions {
     gap: 10px;
+  }
+
+  .chatArea {
+    padding-top: 24px;
   }
 }
 </style>
