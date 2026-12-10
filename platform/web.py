@@ -268,15 +268,22 @@ def chat_send(text: str, targets: list[str]) -> list[dict[str, Any]]:
 
 
 TARGET_RE = re.compile(r"^@([a-z0-9-]+)\s+(.*)$", re.S)
+LEAD_PARTICLES = ("在吗", "在不在", "呢", "吗", "，", ",", "。", "：", ":", "?", "？")
 
 
 def route_chat(text: str) -> tuple[list[str], str]:
-    """`@name ...` addresses one peer; anything else goes to every target."""
+    """`@name ...` addresses one peer; a message that opens with a peer id does too."""
     match = TARGET_RE.match(text)
     if match:
         name, body = match.group(1), match.group(2).strip()
         if name in CFG.chat_targets and body:
             return [name], body
+    for name in CFG.chat_targets:
+        if not text.startswith(name):
+            continue
+        rest = text[len(name):].lstrip()
+        if not rest or rest.startswith(LEAD_PARTICLES):
+            return [name], text
     return list(CFG.chat_targets), text
 
 
