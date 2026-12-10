@@ -363,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
                     since = int(query.get("since", ["0"])[0])
                 except ValueError:
                     since = 0
-                self._json(200, CHAT.since(max(0, since)))
+                self._json(200, {**CHAT.since(max(0, since)), "targets": CFG.chat_targets})
                 return
             if path in ("/", "/index.html"):
                 self._serve_file(CFG.web_dist / "index.html", ".html")
@@ -397,7 +397,12 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 text = text.strip()[:4000]
                 CHAT.append(CFG.chat_peer, text)
-                targets, body = route_chat(text)
+                # An explicit picker target wins over the text heuristics.
+                requested = payload.get("target") if isinstance(payload, dict) else ""
+                if isinstance(requested, str) and requested in CFG.chat_targets:
+                    targets, body = [requested], text
+                else:
+                    targets, body = route_chat(text)
                 delivered = chat_send(body, targets)
                 print(f"[web] chat sent to {[d['to'] for d in delivered]}", flush=True)
                 self._json(200, {"ok": True, "delivered": delivered, "targets": targets})

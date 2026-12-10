@@ -7,6 +7,8 @@ const draft = ref("");
 const sending = ref(false);
 const error = ref("");
 const list = ref(null);
+const targets = ref([]);
+const target = ref("all");
 
 let timer = null;
 
@@ -26,6 +28,7 @@ async function pull() {
       messages.value.push(...incoming);
       scrollDown();
     }
+    if (Array.isArray(payload.targets)) targets.value = payload.targets;
     if (typeof payload.index === "number") since.value = payload.index;
   } catch {
     // 网络抖动忽略，下一次轮询会补上
@@ -41,7 +44,7 @@ async function send() {
     const response = await fetch("api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, ...(target.value !== "all" ? { target: target.value } : {}) }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -88,19 +91,23 @@ onBeforeUnmount(() => {
     <p v-if="error" class="error">{{ error }}</p>
 
     <form class="row" @submit.prevent="send">
+      <select v-model="target" class="select" :disabled="sending" title="发给谁">
+        <option value="all">发给全部</option>
+        <option v-for="name in targets" :key="name" :value="name">{{ name }}</option>
+      </select>
       <input
         v-model="draft"
         class="input"
         type="text"
         maxlength="4000"
-        placeholder="以 top 的身份说点什么；@local / @laptop 可只发给一台"
+        placeholder="说点什么；@名字 可只发给一台"
         :disabled="sending"
       />
       <button class="btn" type="submit" :disabled="sending || !draft.trim()">
         {{ sending ? "发送中…" : "发送" }}
       </button>
     </form>
-    <p class="hint">你在这里说的话，对端看到的是 [peer:top]；不加 @ 就发给全部。</p>
+    <p class="hint">左边选「发给全部」就是群发；选具体节点只发给它。</p>
   </div>
 </template>
 
@@ -182,6 +189,21 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--fg);
   font: inherit;
+}
+
+.select {
+  flex: none;
+  padding: 8px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+}
+
+.select:focus {
+  outline: 1px solid var(--fg);
+  outline-offset: -1px;
 }
 
 .input::placeholder {
