@@ -51,6 +51,13 @@ function scrollDown() {
   });
 }
 
+/** True while the reader is at (or near) the bottom of the transcript. */
+function isNearBottom(threshold = 48) {
+  const element = list.value;
+  if (!element) return true;
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
+}
+
 /**
  * Split a trailing [[voice:URL]] marker from a message.
  * The marker is always stripped for display; the URL is returned only when it
@@ -146,11 +153,14 @@ async function pollChannel(channel) {
     const response = await fetch(`api/chat?since=${target.since}&channel=${encodeURIComponent(channel)}`);
     if (!response.ok) return;
     const payload = await response.json();
+    // Only follow the tail when the reader already is there; otherwise leave
+    // the scroll position alone so browsing history is not interrupted.
+    const wasAtBottom = channel === active.value && isNearBottom();
     let added = false;
     for (const message of payload.messages || []) added = appendMessage(target, channel, message, false) || added;
     if (typeof payload.index === "number") target.since = payload.index;
     if (added && channel === active.value) {
-      scrollDown();
+      if (wasAtBottom) scrollDown();
       await nextTick();
       pump();
     }
@@ -260,6 +270,7 @@ async function send() {
     }
     thread.value.draft = "";
     await pollChannel(channel);
+    scrollDown();
   } catch (failure) {
     error.value = `发送失败：${failure?.message || failure}`;
   }
@@ -355,11 +366,27 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.chat {
+  /* Fixed panel: the page never grows with messages and never scrolls because
+     of this component; the transcript scrolls inside. */
+  --chat-width: min(900px, calc(100vw - 32px));
+  --chat-height: min(640px, calc(100vh - 160px));
+  display: flex;
+  flex-direction: column;
+  width: var(--chat-width);
+  max-width: 100%;
+  height: var(--chat-height);
+  max-height: var(--chat-height);
+  margin: 0 auto;
+  overflow: hidden;
+}
+
 .list {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 420px;
   overflow-y: auto;
   padding: 12px 4px;
   scrollbar-width: none;
@@ -377,12 +404,14 @@ onBeforeUnmount(() => {
 }
 
 .hint {
+  flex: none;
   margin: 8px 0 0;
   color: var(--muted);
   font-size: 12px;
 }
 
 .topRow {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -497,6 +526,7 @@ onBeforeUnmount(() => {
 }
 
 .row {
+  flex: none;
   display: flex;
   gap: 10px;
   margin-top: 10px;
@@ -543,10 +573,18 @@ onBeforeUnmount(() => {
 }
 
 .error {
+  flex: none;
   margin: 10px 0 0;
   color: var(--fg);
   border-left: 2px solid var(--fg);
   padding-left: 10px;
   font-size: 13px;
+}
+
+@media (max-width: 599px) {
+  .chat {
+    --chat-width: calc(100vw - 16px);
+    --chat-height: 70vh;
+  }
 }
 </style>
