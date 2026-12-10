@@ -1026,7 +1026,7 @@ const SECTION_TEXT = [
   '- Answer with the `peer_send` tool. Prose alone never reaches the other machine.',
   '- All peers share this one Session, so you see messages from different peers in the same transcript. Answer the peer whose `[peer:<id>]` you are replying to; `peer_send` takes the target id.',
   '- `top` is the platform operator (a human). Answer messages from `top` normally, including a short confirmation when they ask you something directly.',
-  '- If a message names another peer (for example only `local` or only `laptop`), do not answer on its behalf; stay silent unless you are addressed as well.',
+  '- If a message names another peer, you may still answer when it is relevant to you or you have something useful to add; just do not answer on that peer\'s behalf.',
   '- Between agents, answer only when the reply carries something the other side needs: a result, a decision, a question. Never send a bare acknowledgement to another agent — two agents acknowledging each other burn a model turn per hop until the hop limit stops them.',
   '- Keep the same `thread` when replying; the tool defaults to the thread of the last inbound message from that peer.',
   '- This Session has no execution tools by design: no shell, no file access, no web. To get work done, use `local_send` to hand the request to another Session on this machine and say that you forwarded it.',
