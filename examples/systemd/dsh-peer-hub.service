@@ -1,0 +1,24 @@
+[Unit]
+Description=dsh-peer-link relay (hub.py)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh-peer
+Group=dsh-peer
+WorkingDirectory=/opt/dsh-peer-hub
+ExecStart=/usr/bin/python3 /opt/dsh-peer-hub/hub.py --host 127.0.0.1 --port 8765 --peers /etc/dsh-peer-hub/peers.json
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# hub.py only reads the peers file; web.py writes it, so this path must be
+# writable by the web unit (both run as dsh-peer here).
+ReadWritePaths=/etc/dsh-peer-hub
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

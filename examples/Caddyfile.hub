@@ -1,0 +1,40 @@
+# Sample Caddyfile for a self-hosted dsh-peer-link hub.
+#
+# Replace hub.example.com with your domain. The `forward_auth` block assumes an
+# SSO service on 127.0.0.1:8340 that answers /auth for logged-in browsers; if you
+# do not have one, either drop that block (public page) or keep web.py's Basic
+# auth enabled via PLATFORM_PASSWORD in web.env (see examples/web.env.example).
+#
+# What must stay true:
+#   * /v1/* and /healthz  -> hub.py, Bearer auth, never behind the browser SSO,
+#                            because peers are machines.
+#   * /api/images/*, /api/voice/* -> web.py, allowed without SSO because they are
+#                            HMAC-signed URLs fetched by a peer's DSH.
+#   * everything else     -> web.py (the human page), optionally behind SSO.
+
+{
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+}
+
+hub.example.com {
+	@hub_sso {
+		not remote_ip 127.0.0.1 ::1
+		not path /v1/* /healthz /api/images/* /api/voice/*
+	}
+	forward_auth @hub_sso 127.0.0.1:8340 {
+		uri /auth
+		copy_headers X-Auth-User
+	}
+
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:8765 {
+			flush_interval -1
+		}
+	}
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8765
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8766
+	}
+}

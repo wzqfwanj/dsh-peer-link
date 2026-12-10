@@ -6,3 +6,17 @@ __pycache__/
 # Build output stays out of git, except the plugin bundle we publish for install.
 platform/dist/*
 !platform/dist/dsh-peer-link.zip
+
+# Secrets and runtime data: never commit these.
+.env
+*.env
+*.pem
+*.key
+*.crt
+*.token
+*.db
+*.db-wal
+*.db-shm
+data/
+*.wav
+*.zstd

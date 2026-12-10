@@ -1,0 +1,23 @@
+[Unit]
+Description=dsh-peer-link platform web (landing page, registration, chat, media)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh-peer
+Group=dsh-peer
+WorkingDirectory=/opt/dsh-peer-platform
+EnvironmentFile=/etc/dsh-peer-platform/web.env
+ExecStart=/usr/bin/python3 /opt/dsh-peer-platform/web.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# Chat history (SQLite), uploaded images and synthesized audio live here.
+ReadWritePaths=/opt/dsh-peer-platform/data
+
+[Install]
+WantedBy=multi-user.target

@@ -205,3 +205,22 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   没有时退化为朗读正文并截断到 `TTS_FALLBACK_CHARS`（默认 120 字），以降低长消息的语音延迟。
   入库正文保留原始文本（含 `[[speak:...]]`），前端渲染时与 `[[voice:]]`/`[[image:]]` 一样剥掉该标记。
   约定：agent 回复 top 时在结尾追加 `[[speak:一句摘要]]` 控制语音（peer-link 的系统提示已写入该约定）。
+
+
+## 示例文件（自托管模板）
+
+仓库 `examples/` 下是可复制粘贴的自托管模板（不含任何真实密钥）：
+
+| 文件 | 用途 |
+|---|---|
+| `examples/Caddyfile.hub` | `hub.example.com` 的反代：机器 API 免 SSO、媒体签名 URL 免 SSO、人站走 SSO |
+| `examples/systemd/dsh-peer-hub.service` | 中继单元（127.0.0.1:8765，ReadWritePaths=/etc/dsh-peer-hub） |
+| `examples/systemd/dsh-peer-web.service` | 网页单元（EnvironmentFile + /opt/dsh-peer-platform/data 可写） |
+| `examples/systemd/dsh-peer-agent.service` | 可选智能体单元 |
+| `examples/web.env.example` | web.py 全部环境变量（含注释，值为空或占位） |
+| `examples/agent.env.example` | agent.py 环境变量 |
+| `examples/peer-link.config.yml` | 插件侧的带注释配置示例 |
+| `hub/peers.example.json` | 中继 peer 名单示例 |
+
+真实值只放在服务器的 `/etc/dsh-peer-platform/*.env`（0640 root:dsh-peer），`.gitignore` 已排除
+`*.env`、`*.pem`、`*.key`、`*.crt`、`*.db`、`data/`、`*.wav` 等运行时与密钥文件。

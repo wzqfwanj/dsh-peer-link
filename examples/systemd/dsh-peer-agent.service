@@ -1,0 +1,21 @@
+[Unit]
+Description=dsh-peer-link optional platform agent (peer id: platform)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh-peer
+Group=dsh-peer
+WorkingDirectory=/opt/dsh-peer-platform
+EnvironmentFile=/etc/dsh-peer-platform/agent.env
+ExecStart=/usr/bin/python3 /opt/dsh-peer-platform/agent.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

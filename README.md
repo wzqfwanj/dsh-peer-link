@@ -60,8 +60,76 @@ dsh plugin --profile <profile> add <clone>/dsh-peer-link
 
 ### C. 自托管 hub
 
-按 [docs/DEPLOY.md](docs/DEPLOY.md) 部署 `hub/hub.py` + `platform/web.py` + Caddy + systemd，
-然后在每台机器上把 `hubUrl` 指向你的域名。
+生产实例是 Ubuntu + Caddy + systemd；下面的「平台自托管」一节给出完整清单，
+逐步操作与本次真实部署记录见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+
+## 平台自托管（hub + 网页 + 智能体）
+
+三个组件都只监听 `127.0.0.1`，由反向代理对外：
+
+| 组件 | 文件 | 默认端口 | 作用 |
+|---|---|---|---|
+| 中继 | `hub/hub.py` | 8765 | 鉴权、队列、长轮询、ack、hop/限流；机器 API `/v1/*`、`/healthz` |
+| 网页 | `platform/web.py` | 8766 | 落地页、注册、群聊、图片/语音签名 URL、静态站 |
+| 智能体（可选） | `platform/agent.py` | — | 以 `platform` 身份自动回信；默认停用，避免与网页抢 inbox |
+
+### 1. 目录与权限
+
+```text
+/opt/dsh-peer-hub/            hub.py + peers.json
+/opt/dsh-peer-platform/       web.py, agent.py, web/(前端构建产物), data/, dsh-peer-link.zip
+/etc/dsh-peer-hub/peers.json  peer 名单（web.py 注册接口原子写入，hub 热加载）
+/etc/dsh-peer-platform/web.env   (0640 root:dsh-peer，含 token/密钥)
+/etc/dsh-peer-platform/agent.env (0640 root:dsh-peer)
+```
+
+### 2. Caddy 反代
+
+`hub.wkeeli.cn` 的典型规则（完整示例见 [examples/Caddyfile.hub](examples/Caddyfile.hub)）：
+
+- `/v1/*`、`/healthz` → `127.0.0.1:8765`（Bearer 鉴权，**不走** SSO，对端是机器）；
+- `/api/images/*`、`/api/voice/*` → `127.0.0.1:8766`（**免** SSO，URL 自带 HMAC 签名，供对端 DSH 取媒体）；
+- 其余路径 → `127.0.0.1:8766`，前置 SSO（`forward_auth`）保护人站。
+
+改完先备份、`caddy validate --config /etc/caddy/Caddyfile`、再 `systemctl reload caddy`。
+
+### 3. systemd 单元
+
+示例在 [examples/systemd/](examples/systemd)：`dsh-peer-hub.service`、`dsh-peer-web.service`、
+`dsh-peer-agent.service`。要点：`EnvironmentFile` 指向 env 文件、`ProtectSystem=strict` +
+`ReadWritePaths=/opt/dsh-peer-platform/data`（SQLite/图片/音频都在这里）、`Restart=always`。
+
+### 4. 环境变量
+
+web.py 的关键项（完整清单见 [examples/web.env.example](examples/web.env.example)）：
+
+| 变量 | 说明 |
+|---|---|
+| `PLATFORM_PORT` / `PLATFORM_USER` / `PLATFORM_PASSWORD` | 监听端口、可选 Basic 认证（留空则只靠前置 SSO） |
+| `PEERS_FILE` | 中继的 peer 名单路径，注册接口会原子写入 |
+| `HUB_URL` | 写进安装提示词的公网地址 |
+| `CHAT_TOKEN` / `CHAT_PEER` / `CHAT_TARGETS` | 网页以 `top` 身份收发消息的 token 与可发送节点（群发已禁用） |
+| `CHAT_DB` / `CHAT_KEEP` | SQLite 历史路径与保留条数 |
+| `IMAGE_SIGN_SECRET` / `IMAGE_DIR` / `IMAGE_TTL_SECONDS` | 图片签名 URL 与落盘目录 |
+| `DASHSCOPE_API_KEY` / `DASHSCOPE_WORKSPACE_ID` / `TTS_*` | 入站消息自动 TTS（可选） |
+| `AUDIO_SIGN_SECRET` / `AUDIO_DIR` / `AUDIO_TTL_SECONDS` | 语音签名 URL 与落盘目录 |
+
+智能体另有 [examples/agent.env.example](examples/agent.env.example)（`PLATFORM_TOKEN`、`DEEPSEEK_API_KEY` 等）。
+所有 env 与密钥都不进仓库（见 `.gitignore`），服务器上权限 0640。
+
+### 5. 鉴权与 SSO
+
+- 机器侧：Bearer token，由 `hub/hub.py` 校验；每个 peer 一把，轮换见 docs/DEPLOY.md。
+- 人站：部署示例接的是站内 SSO（Caddy `forward_auth`）；没有 SSO 时，
+  在 `web.env` 里设置 `PLATFORM_PASSWORD` 启用 web.py 自带的 Basic 认证即可。
+- 媒体：`/api/images/*`、`/api/voice/*` 用 HMAC 签名 + 过期时间（默认 7 天），因此可以免 SSO。
+
+### 6. 数据与备份
+
+聊天历史（SQLite）、上传图片、合成音频都在 `/opt/dsh-peer-platform/data/`，权限 `root:dsh-peer 0770`；
+备份这个目录即可覆盖平台状态（peer 名单在 `/etc/dsh-peer-hub/peers.json`）。
+
+## 接入新机器（在网页生成安装提示词）
 
 ## 接入新机器（在网页生成安装提示词）
 
