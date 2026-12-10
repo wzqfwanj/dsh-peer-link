@@ -176,8 +176,9 @@ class PlatformTests(unittest.TestCase):
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read(), dict(exc.headers)
 
-    def register(self, name: str):
-        data = json.dumps({"name": name}).encode()
+    def register(self, name: str | None = None):
+        body = {} if name is None else {"name": name}
+        data = json.dumps(body).encode()
         request = urllib.request.Request(self.web_url + "/api/register", data=data, method="POST")
         request.add_header("Content-Type", "application/json")
         try:
@@ -236,6 +237,13 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(status, 409)
         status, _ = self.register("platform")
         self.assertEqual(status, 400)
+
+    def test_generate_without_a_name(self) -> None:
+        """The page asks for nothing: one click mints a peer."""
+        status, payload = self.register()
+        self.assertEqual(status, 200, payload)
+        self.assertRegex(payload["peer"], r"^pc-[0-9a-f]{6}$")
+        self.assertIn(f"self: {payload['peer']}", payload["snippet"])
 
     def test_message_reaches_the_platform_agent_and_comes_back(self) -> None:
         status, payload = self.register("bob")

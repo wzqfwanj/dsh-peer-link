@@ -230,19 +230,31 @@ class Handler(BaseHTTPRequestHandler):
                 return
             raw_name = payload.get("name") if isinstance(payload, dict) else ""
             name = slugify(str(raw_name or ""))
-            if not NAME_RE.match(name):
-                self._json(400, {"error": "名字只能是小写字母、数字和短横线，3–24 个字符"})
-                return
-            if name in RESERVED:
-                self._json(400, {"error": f"“{name}” 是保留名，换一个"})
-                return
+            if name:
+                if not NAME_RE.match(name):
+                    self._json(400, {"error": "名字只能是小写字母、数字和短横线，3–24 个字符"})
+                    return
+                if name in RESERVED:
+                    self._json(400, {"error": f"“{name}” 是保留名，换一个"})
+                    return
             if not self._rate_ok():
                 self._json(429, {"error": "注册太频繁，请稍后再试"})
                 return
             token = secrets.token_hex(32)
-            if not STORE.add(name, token):
-                self._json(409, {"error": f"“{name}” 已经被占用了，换一个名字"})
-                return
+            if name:
+                if not STORE.add(name, token):
+                    self._json(409, {"error": f"“{name}” 已经被占用了，换一个名字"})
+                    return
+            else:
+                # No name given: mint a short one. Nobody has to type anything.
+                for _ in range(6):
+                    candidate = "pc-" + secrets.token_hex(3)
+                    if STORE.add(candidate, token):
+                        name = candidate
+                        break
+                if not name:
+                    self._json(409, {"error": "生成失败，请重试"})
+                    return
             print(f"[web] registered peer={name}", flush=True)
             self._json(200, {"peer": name, "token": token, "snippet": snippet(name, token)})
         except Exception as exc:  # noqa: BLE001

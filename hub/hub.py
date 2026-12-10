@@ -166,12 +166,14 @@ class Hub:
             return
         if mtime == self._peers_mtime:
             return
-        self._peers_mtime = mtime
         try:
             configured = load_peers(path)
         except (SystemExit, OSError, ValueError) as exc:
+            # Do not record the mtime: a transient read failure must be retried
+            # on the next request instead of permanently ignoring the change.
             log("peers-reload-failed", error=str(exc))
             return
+        self._peers_mtime = mtime
         with self.lock:
             for name, token in configured.items():
                 peer = self.peers.get(name)
