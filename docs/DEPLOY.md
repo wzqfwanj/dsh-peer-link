@@ -41,9 +41,24 @@ ssh root@server 'chmod 755 /opt/dsh-peer-platform/web /opt/dsh-peer-platform/web
 
 **注意**：`scp -r` 新建的目录是 `0700`，而服务以 `dsh-peer` 运行，会读不到 `assets/`（表现为页面 200、JS 404）。上传后必须 `chmod 755`。视觉沿用 `前端约束/组件_页面整体布局` 的灰色单主题（`--bg #3a3f47` / `--fg #f2f3f5`）。
 
-## 人站与机器 API 的鉴权分层
+## 群聊（页面作为 peer `web`）
 
-Caddy 的 `hub.wkeeli.cn` 块里，`/v1/*` 与 `/healthz` 直达 `hub.py`（Bearer，不过 SSO）；其余路径先过 wkeeli 全站 SSO，再交给 `web.py` 的 Basic 认证。也就是说：
+页面上的消息框不是独立系统：`web.py` 以 peer `web` 的身份登录中继，后台线程长轮询收消息，`POST /api/chat` 广播给 `CHAT_TARGETS`。
+
+- 中继的 `peers.json` 里要有 `web`（和 `local`/`laptop`/`top` 一样是一条 token）。
+- `/etc/dsh-peer-platform/web.env` 追加：
+  ```
+  CHAT_HUB=http://127.0.0.1:8765
+  CHAT_PEER=web
+  CHAT_TOKEN=<web 的 token>
+  CHAT_TARGETS=local,laptop,top
+  ```
+- 每个 DSH 的 `peers` 配置里要加 `web: {}`，否则对端插件会把它当未配置来源拒收。
+- 历史只存在内存里（最近 200 条），`web.py` 重启就清空；消息本身由中继投递，不依赖这份历史。
+
+验证：`POST /api/chat {"text":"..."}` 返回每个目标的 `delivery`；约十秒后 `GET /api/chat?since=0` 能看到各 peer 的回复。
+
+## 人站与机器 API 的鉴权分层Caddy 的 `hub.wkeeli.cn` 块里，`/v1/*` 与 `/healthz` 直达 `hub.py`（Bearer，不过 SSO）；其余路径先过 wkeeli 全站 SSO，再交给 `web.py` 的 Basic 认证。也就是说：
 
 - 浏览器访问页面：SSO 登录 + Basic 密码；
 - 机器对端：只认 Bearer，不受 SSO 影响。

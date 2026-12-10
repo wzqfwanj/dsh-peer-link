@@ -1,4 +1,5 @@
 <script setup>
+import ChatPanel from "./components/ChatPanel.vue";
 import InstallPrompt from "./components/InstallPrompt.vue";
 </script>
 
@@ -12,6 +13,10 @@ import InstallPrompt from "./components/InstallPrompt.vue";
     </header>
 
     <div class="content">
+      <h2>群聊</h2>
+      <ChatPanel />
+
+      <h2>接入新机器</h2>
       <p>
         给这台机器起个名字，生成一段安装提示词；把它整段复制给你的 DSH，
         它会自己装好插件、写好配置并连上中继。

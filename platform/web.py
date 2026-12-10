@@ -30,8 +30,12 @@ import secrets
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 from typing import Any
 
 VERSION = "0.2.0"
@@ -39,7 +43,7 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,23}$")
 RESERVED = {"platform", "top", "hub", "admin", "system", "peer", "api"}
 REGISTER_LIMIT_PER_IP = 10
 REGISTER_WINDOW_SECONDS = 3600
-MAX_BODY_BYTES = 4096
+MAX_BODY_BYTES = 16384
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -68,6 +72,11 @@ class Config:
         self.hub_url = env("HUB_URL", "https://hub.wkeeli.cn").rstrip("/")
         self.lock = threading.Lock()
         self.register_hits: dict[str, list[float]] = {}
+        # Group chat: the page speaks as its own peer through the same hub.
+        self.chat_hub = env("CHAT_HUB", "http://127.0.0.1:8765").rstrip("/")
+        self.chat_peer = env("CHAT_PEER", "web")
+        self.chat_token = env("CHAT_TOKEN")
+        self.chat_targets = [name.strip() for name in env("CHAT_TARGETS", "local,laptop,top").split(",") if name.strip()]
 
 
 CFG = Config()
@@ -158,6 +167,107 @@ def install_prompt(name: str, token: str) -> str:
     )
 
 
+class Chat:
+    """Recent group messages, kept in memory; the hub holds the delivery."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.messages: list[dict[str, Any]] = []
+        self.index = 0
+        self.cursor = 0
+
+    def append(self, sender: str, text: str, at: float | None = None) -> None:
+        with self.lock:
+            self.index += 1
+            self.messages.append({"from": sender, "text": text, "at": at or time.time()})
+            if len(self.messages) > 200:
+                self.messages = self.messages[-200:]
+
+    def since(self, index: int) -> dict[str, Any]:
+        with self.lock:
+            offset = self.index - len(self.messages)
+            start = max(0, index - offset)
+            return {"index": self.index, "messages": self.messages[start:]}
+
+
+CHAT = Chat()
+
+
+def hub_call(
+    path: str,
+    payload: dict[str, Any] | None = None,
+    timeout: float = 25,
+) -> dict[str, Any]:
+    """One request to the hub as the page's own peer."""
+    if not CFG.chat_token:
+        raise RuntimeError("chat is not configured (CHAT_TOKEN missing)")
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(CFG.chat_hub + path, data=data, method="POST" if data else "GET")
+    request.add_header("Authorization", f"Bearer {CFG.chat_token}")
+    if data:
+        request.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8") or "{}")
+
+
+def chat_poller() -> None:
+    """Receive messages addressed to the page's peer and keep them for the UI."""
+    if not CFG.chat_token:
+        print("[web] chat disabled: no CHAT_TOKEN", flush=True)
+        return
+    print(f"[web] chat peer={CFG.chat_peer} targets={CFG.chat_targets}", flush=True)
+    backoff = 1.0
+    while True:
+        try:
+            payload = hub_call(f"/v1/recv?cursor={CHAT.cursor}&timeout=20", timeout=30)
+            backoff = 1.0
+            ids = []
+            for message in payload.get("messages") or []:
+                CHAT.append(str(message.get("from") or "?"), str(message.get("text") or ""), message.get("ts"))
+                ids.append(message.get("id"))
+            if ids:
+                try:
+                    hub_call("/v1/ack", {"ids": ids, "status": "injected", "sessionId": CFG.chat_peer})
+                except (urllib.error.URLError, OSError, ValueError):
+                    pass
+            cursor = payload.get("cursor")
+            if isinstance(cursor, int) and cursor > CHAT.cursor:
+                CHAT.cursor = cursor
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            print(f"[web] chat poll error {exc!r}", flush=True)
+            time.sleep(min(backoff, 10))
+            backoff = min(backoff * 2, 30)
+
+
+def chat_send(text: str) -> list[dict[str, Any]]:
+    """Broadcast one human message to every target peer, in parallel."""
+
+    def send_one(target: str) -> dict[str, Any]:
+        message_id = f"web-{int(time.time() * 1000)}-{secrets.token_hex(3)}"
+        try:
+            receipt = hub_call(
+                "/v1/send",
+                {
+                    "id": message_id,
+                    "from": CFG.chat_peer,
+                    "to": target,
+                    "thread": "group",
+                    "hop": 1,
+                    "text": text,
+                },
+                timeout=20,
+            )
+            return {"to": target, "delivery": receipt.get("delivery"), "error": receipt.get("error")}
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            return {"to": target, "delivery": "error", "error": str(exc)[:200]}
+
+    targets = CFG.chat_targets
+    if not targets:
+        return []
+    with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+        return list(pool.map(send_one, targets))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = f"peer-link-platform/{VERSION}"
@@ -228,6 +338,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not self._require_auth():
                 return
+            if path == "/api/chat":
+                query = parse_qs(urlparse(self.path).query)
+                try:
+                    since = int(query.get("since", ["0"])[0])
+                except ValueError:
+                    since = 0
+                self._json(200, CHAT.since(max(0, since)))
+                return
             if path in ("/", "/index.html"):
                 self._serve_file(CFG.web_dist / "index.html", ".html")
                 return
@@ -242,6 +360,27 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         try:
             if not self._require_auth():
+                return
+            path = self.path.split("?", 1)[0]
+            if path == "/api/chat":
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0 or length > MAX_BODY_BYTES:
+                    self._json(400, {"error": "invalid body"})
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+                except json.JSONDecodeError:
+                    self._json(400, {"error": "invalid json"})
+                    return
+                text = payload.get("text") if isinstance(payload, dict) else ""
+                if not isinstance(text, str) or not text.strip():
+                    self._json(400, {"error": "消息不能为空"})
+                    return
+                text = text.strip()[:4000]
+                CHAT.append(CFG.chat_peer, text)
+                delivered = chat_send(text)
+                print(f"[web] chat sent to {[d['to'] for d in delivered]}", flush=True)
+                self._json(200, {"ok": True, "delivered": delivered})
                 return
             if self.path.split("?", 1)[0] != "/api/register":
                 self._json(404, {"error": "not found"})
@@ -325,6 +464,7 @@ def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", CFG.port), Handler)
     server.daemon_threads = True
     port = server.server_address[1]
+    threading.Thread(target=chat_poller, daemon=True).start()
     print(
         json.dumps(
             {
@@ -335,6 +475,8 @@ def main() -> int:
                 "bundle": CFG.bundle_file,
                 "web_dist": str(CFG.web_dist),
                 "hub": CFG.hub_url,
+                "chat_peer": CFG.chat_peer,
+                "chat_targets": CFG.chat_targets,
             },
             ensure_ascii=False,
         ),

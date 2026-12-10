@@ -33,6 +33,8 @@ Desktop A ──┐                          ┌── Desktop B
 | [platform/web.py](platform/web.py) | 平台后端：注册 API、插件下载、静态站点（Basic 认证、原子写名单、注册限流） |
 | [platform/web/](platform/web/) | 平台前端：Vue 3 + Vite，按 `前端约束/组件_页面整体布局` 的灰色单主题模板（构建产物在 `platform/web/dist`） |
 | [platform/agent.py](platform/agent.py) | 平台智能体：以 `top` 身份收发，调 DeepSeek，无工具、有每日限额 |
+
+页面上的**群聊**以 peer `web` 的身份接入中继：你在框里发一句，它会广播给配置里的对端（`local`/`laptop`/`top`），对端的回复再收进同一个框里。每条消息都会触发对端各自的一次回复，所以群聊是按"人说话、agent 回话"的节奏走。
 | [tools/build_bundle.py](tools/build_bundle.py) | 把插件打成可下载的 zip |
 | [test/hub_test.py](test/hub_test.py) | 中继协议测试（34 条） |
 | [test/link_test.mjs](test/link_test.mjs) | 插件 + 中继双实例自环（9 条） |
