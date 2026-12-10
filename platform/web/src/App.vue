@@ -21,14 +21,19 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
       </a>
     </header>
 
-    <div class="content">
-      <h2>聊天</h2>
-      <p>你在这里以 <code>top</code> 的身份和选中的节点对话；切换顶部标签选择对象，回复也回到这里。</p>
-      <ChatPanel />
+    <div class="content layout">
+      <section class="chatCol">
+        <h2>聊天</h2>
+        <p>你在这里以 <code>top</code> 的身份和选中的节点对话；切换顶部标签选择对象，回复也回到这里。</p>
+        <ChatPanel />
+      </section>
 
-      <h2>接入新机器</h2>
-
-      <InstallPrompt />
+      <aside class="sideCol">
+        <section class="card">
+          <h2>接入新机器</h2>
+          <InstallPrompt />
+        </section>
+      </aside>
     </div>
   </main>
 </template>
@@ -73,5 +78,61 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
   display: block;
   width: 24px;
   height: 24px;
+}
+
+/* Two columns: chat on the left, the join card as a right sidebar. */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 24px;
+  align-items: start;
+}
+
+.chatCol {
+  min-width: 0;
+}
+
+.sideCol {
+  min-width: 0;
+  position: sticky;
+  top: 96px;
+}
+
+.card {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.card h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+/* The card is narrow, so stack its form controls. */
+.sideCol :deep(.row) {
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0 0 8px;
+}
+
+.sideCol :deep(.row .btn) {
+  width: 100%;
+}
+
+.sideCol :deep(.bar) {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 899px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .sideCol {
+    position: static;
+  }
 }
 </style>

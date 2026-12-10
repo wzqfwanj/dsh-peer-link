@@ -29,9 +29,9 @@ body {
 }
 
 main {
-  max-width: 760px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 56px 20px 72px;
+  padding: 40px 24px 64px;
 }
 
 /* ---------- 页头 ---------- */
