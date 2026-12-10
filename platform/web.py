@@ -72,11 +72,11 @@ class Config:
         self.hub_url = env("HUB_URL", "https://hub.wkeeli.cn").rstrip("/")
         self.lock = threading.Lock()
         self.register_hits: dict[str, list[float]] = {}
-        # Group chat: the page speaks as its own peer through the same hub.
+        # Group chat: the page speaks as `top`, the platform's own identity.
         self.chat_hub = env("CHAT_HUB", "http://127.0.0.1:8765").rstrip("/")
-        self.chat_peer = env("CHAT_PEER", "web")
+        self.chat_peer = env("CHAT_PEER", "top")
         self.chat_token = env("CHAT_TOKEN")
-        self.chat_targets = [name.strip() for name in env("CHAT_TARGETS", "local,laptop,top").split(",") if name.strip()]
+        self.chat_targets = [name.strip() for name in env("CHAT_TARGETS", "local,laptop").split(",") if name.strip()]
 
 
 CFG = Config()

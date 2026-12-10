@@ -14,6 +14,7 @@ import InstallPrompt from "./components/InstallPrompt.vue";
 
     <div class="content">
       <h2>群聊</h2>
+      <p>你在这里说的话，以 <code>top</code>（群主）的身份发给对端；对端的回复也回到这里。</p>
       <ChatPanel />
 
       <h2>接入新机器</h2>

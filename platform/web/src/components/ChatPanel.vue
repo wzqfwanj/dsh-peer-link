@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
     <div ref="list" class="list">
       <p v-if="messages.length === 0" class="empty">还没有消息。发一句，三个 peer 都会收到。</p>
       <div v-for="(message, index) in messages" :key="index" class="msg" :class="{ mine: message.from === 'web' }">
-        <span class="who">{{ message.from === "web" ? "我（web）" : message.from }}</span>
+        <span class="who">{{ message.from === "top" ? "我（top）" : message.from }}</span>
         <span class="text">{{ message.text }}</span>
       </div>
     </div>
@@ -86,14 +86,14 @@ onBeforeUnmount(() => {
         class="input"
         type="text"
         maxlength="4000"
-        placeholder="说点什么；@top / @local / @laptop 可只发给一台"
+        placeholder="以 top 的身份说点什么；@local / @laptop 可只发给一台"
         :disabled="sending"
       />
       <button class="btn" type="submit" :disabled="sending || !draft.trim()">
         {{ sending ? "发送中…" : "发送" }}
       </button>
     </form>
-    <p class="hint">不加 @ 就发给全部三台；加 @ 只发给那一台。</p>
+    <p class="hint">你在这里说的话，对端看到的是 [peer:top]；不加 @ 就发给全部。</p>
   </div>
 </template>
 
