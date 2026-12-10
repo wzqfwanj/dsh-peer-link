@@ -270,7 +270,10 @@ class Handler(BaseHTTPRequestHandler):
             token = secrets.token_hex(32)
             if name:
                 if not STORE.add(name, token):
-                    self._json(409, {"error": f"“{name}” 已经被占用了，换一个名字"})
+                    self._json(409, {
+                        "error": f"“{name}” 已被占用（多半是这台机器之前注册过）。换一个名字；"
+                                 f"如果它就是本机，直接用它已有的 token，不用重新注册",
+                    })
                     return
             else:
                 # No name given: mint a short one. Nobody has to type anything.
