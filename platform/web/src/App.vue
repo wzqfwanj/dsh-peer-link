@@ -39,7 +39,6 @@ onBeforeUnmount(() => {
     <header class="nav">
       <div class="brand">
         <h1>对等通信</h1>
-        <p class="sub">两台 DSH 装同一插件，即可平等收发消息。</p>
       </div>
       <nav class="navActions">
         <button ref="adminButton" class="navLink" type="button" @click="openAdmin">管理</button>
@@ -103,15 +102,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   letter-spacing: 0.2px;
   white-space: nowrap;
-}
-
-.sub {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .navActions {
@@ -278,10 +268,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 640px) {
-  .sub {
-    display: none;
-  }
-
   .navActions {
     gap: 10px;
   }
