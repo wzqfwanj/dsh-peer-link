@@ -33,11 +33,6 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
       </p>
 
       <InstallPrompt />
-
-      <p class="note">
-        插件源码：<a :href="repo">github.com/wzqfwanj/dsh-peer-link</a>。
-        消息走 <code>hub.wkeeli.cn</code> 中继，两端都只出站；对端会话没有执行能力，只能收发消息。
-      </p>
     </div>
   </main>
 </template>
@@ -82,11 +77,5 @@ const repo = "https://github.com/wzqfwanj/dsh-peer-link";
   display: block;
   width: 24px;
   height: 24px;
-}
-
-.note {
-  margin-top: 32px;
-  color: var(--muted);
-  font-size: 12px;
 }
 </style>
