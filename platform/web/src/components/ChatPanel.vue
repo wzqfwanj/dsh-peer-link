@@ -593,7 +593,6 @@ onBeforeUnmount(() => {
         发送
       </button>
     </form>
-    <p class="hint">当前通道：{{ active === "all" ? "全部（群发）" : active }}；粘贴或拖拽图片添加（最多 4 张），各通道历史互相隔离。</p>
   </div>
 </template>
 
@@ -632,13 +631,6 @@ onBeforeUnmount(() => {
 
 .empty {
   margin: 10px 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.hint {
-  flex: none;
-  margin: 8px 0 0;
   color: var(--muted);
   font-size: 12px;
 }
