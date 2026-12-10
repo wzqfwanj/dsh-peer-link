@@ -15,6 +15,7 @@ const threads = reactive({});
 const playing = ref("");
 const error = ref("");
 const list = ref(null);
+const dragging = ref(false);
 const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
 
 /** key -> <audio>; keys are channel-scoped so channels never share a player. */
@@ -383,6 +384,7 @@ function onPickImage(event) {
   for (const file of files) uploadImage(file);
 }
 
+/** Paste anywhere in the panel: screenshots and copied images go straight to the tray. */
 function onPaste(event) {
   const files = [];
   for (const item of event.clipboardData?.items || []) {
@@ -395,6 +397,45 @@ function onPaste(event) {
     event.preventDefault();
     for (const file of files) uploadImage(file);
   }
+}
+
+let dragDepth = 0;
+
+function carriesFiles(event) {
+  return Array.from(event.dataTransfer?.types || []).includes("Files");
+}
+
+function onDragEnter(event) {
+  if (!carriesFiles(event)) return;
+  event.preventDefault();
+  dragDepth += 1;
+  dragging.value = true;
+}
+
+function onDragOver(event) {
+  if (!carriesFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+}
+
+function onDragLeave(event) {
+  if (!carriesFiles(event)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dragging.value = false;
+}
+
+function onDrop(event) {
+  if (!carriesFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  dragging.value = false;
+  const files = Array.from(event.dataTransfer?.files || []);
+  const images = files.filter((file) => file.type && file.type.startsWith("image/"));
+  if (!images.length) {
+    error.value = "只能拖入图片文件（png/jpeg/webp/gif）";
+    return;
+  }
+  for (const file of images) uploadImage(file);
 }
 
 async function send() {
@@ -439,7 +480,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="chat">
+  <div
+    class="chat"
+    :class="{ dragging }"
+    @paste="onPaste"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
     <div class="topRow">
       <div class="tabsWrap">
         <div class="tabs" role="group" aria-label="聊天对象">
@@ -532,9 +581,9 @@ onBeforeUnmount(() => {
       <div v-for="n in thread.uploads" :key="`upload-${n}`" class="chip chipLoading">上传中…</div>
     </div>
 
-    <form class="row" @submit.prevent="send" @paste="onPaste">
-      <label class="btn iconBtn" :class="{ disabled: thread.uploads > 0 }" title="发送图片（最多 4 张）">
-        {{ thread.uploads > 0 ? "上传中" : "图片" }}
+    <form class="row" @submit.prevent="send">
+      <label class="iconAdd" :class="{ disabled: thread.uploads > 0 }" title="粘贴、拖拽或点击添加图片">
+        <span class="iconGlyph" aria-hidden="true">🖼</span>
         <input
           class="fileInput"
           type="file"
@@ -555,7 +604,7 @@ onBeforeUnmount(() => {
         发送
       </button>
     </form>
-    <p class="hint">当前通道：{{ active === "all" ? "全部（群发）" : active }}；各通道历史互相隔离。</p>
+    <p class="hint">当前通道：{{ active === "all" ? "全部（群发）" : active }}；粘贴 / 拖拽图片或点左侧图标添加（最多 4 张），各通道历史互相隔离。</p>
   </div>
 </template>
 
@@ -565,6 +614,7 @@ onBeforeUnmount(() => {
      of this component; the transcript scrolls inside. */
   --chat-width: min(900px, calc(100vw - 32px));
   --chat-height: min(640px, calc(100vh - 160px));
+  position: relative;
   display: flex;
   flex-direction: column;
   width: var(--chat-width);
@@ -792,24 +842,47 @@ onBeforeUnmount(() => {
   font-size: 11px;
 }
 
-.iconBtn {
+.iconAdd {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  white-space: nowrap;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
   color: var(--muted);
-  border-color: var(--line);
   cursor: pointer;
 }
 
-.iconBtn:hover {
+.iconAdd:hover {
   color: var(--fg);
   background: var(--hover);
 }
 
-.iconBtn.disabled {
-  opacity: 0.6;
+.iconAdd.disabled {
+  opacity: 0.5;
   cursor: default;
+}
+
+.iconGlyph {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.chat.dragging {
+  outline: 2px dashed var(--muted);
+  outline-offset: -8px;
+  border-radius: 12px;
+}
+
+.chat.dragging::after {
+  content: "松手添加图片";
+  position: absolute;
+  inset: auto 0 46% 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
 }
 
 .voiceAudio {
