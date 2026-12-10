@@ -1,6 +1,14 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
+/** How often the page asks the platform for new messages. */
+const POLL_INTERVAL_MS = 800;
+/** Voice URLs are only played from this bucket, and only over HTTPS. */
+const VOICE_HOSTS = new Set(["wkeeli-voice-tmp.oss-cn-shanghai.aliyuncs.com"]);
+const VOICE_RE = /\n?\[\[voice:(https:\/\/[^\s\]]+?)\]\]\s*$/;
+const LS_AUTOPLAY = "peerlink.voiceAutoplay";
+const LS_GESTURE = "peerlink.voiceGesture";
+
 const messages = ref([]);
 const since = ref(0);
 const draft = ref("");
@@ -10,6 +18,15 @@ const list = ref(null);
 const targets = ref([]);
 const target = ref("all");
 
+/** message keys whose audio still needs a manual start (autoplay was blocked or failed) */
+const blocked = ref(new Set());
+const failed = ref(new Set());
+const queue = ref([]);
+const playingKey = ref("");
+const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
+
+const seen = new Set();
+const audioEls = new Map();
 let timer = null;
 
 function scrollDown() {
@@ -18,21 +35,129 @@ function scrollDown() {
   });
 }
 
+/**
+ * Split a trailing [[voice:URL]] marker from a message.
+ * The marker is always stripped for display; the URL is returned only when it
+ * is HTTPS and its host is whitelisted.
+ */
+function splitVoice(text) {
+  const match = VOICE_RE.exec(text);
+  if (!match) return { body: text, voice: "" };
+  const body = text.slice(0, match.index).trimEnd();
+  let voice = "";
+  try {
+    const url = new URL(match[1]);
+    if (url.protocol === "https:" && VOICE_HOSTS.has(url.hostname)) voice = url.href;
+  } catch {
+    voice = "";
+  }
+  return { body, voice };
+}
+
+/** Register one <audio> element for a message key. */
+function setAudio(key, element) {
+  if (element) audioEls.set(key, element);
+  else audioEls.delete(key);
+}
+
+function refreshSets() {
+  blocked.value = new Set(blocked.value);
+  failed.value = new Set(failed.value);
+}
+
 async function pull() {
   try {
     const response = await fetch(`api/chat?since=${since.value}`);
     if (!response.ok) return;
     const payload = await response.json();
     const incoming = payload.messages || [];
-    if (incoming.length) {
-      messages.value.push(...incoming);
-      scrollDown();
+    let added = false;
+    for (const message of incoming) {
+      const key = `${message.from}|${message.at}|${message.text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const { body, voice } = splitVoice(String(message.text ?? ""));
+      messages.value.push({ key, from: message.from, at: message.at, body, voice });
+      if (voice) queue.value.push(key);
+      added = true;
     }
     if (Array.isArray(payload.targets)) targets.value = payload.targets;
     if (typeof payload.index === "number") since.value = payload.index;
+    if (added) {
+      scrollDown();
+      await nextTick();
+      pump();
+    }
   } catch {
     // 网络抖动忽略，下一次轮询会补上
   }
+}
+
+/** Play the next queued voice, one at a time, in arrival order. */
+function pump() {
+  if (!autoVoice.value || playingKey.value) return;
+  while (queue.value.length > 0) {
+    const key = queue.value.shift();
+    const element = audioEls.get(key);
+    if (!element) continue; // element not mounted; a later pull/pump retries
+    playingKey.value = key;
+    const played = element.play();
+    if (played && typeof played.catch === "function") {
+      played.catch((reason) => {
+        playingKey.value = "";
+        if (reason && reason.name === "NotAllowedError") {
+          blocked.value.add(key);
+          queue.value.unshift(key);
+        } else {
+          failed.value.add(key);
+        }
+        refreshSets();
+      });
+    }
+    return;
+  }
+}
+
+function onEnded(message) {
+  if (playingKey.value === message.key) playingKey.value = "";
+  pump();
+}
+
+function onError(message) {
+  failed.value.add(message.key);
+  refreshSets();
+  if (playingKey.value === message.key) playingKey.value = "";
+  pump();
+}
+
+function playNow(message) {
+  const element = audioEls.get(message.key);
+  if (!element) return;
+  const played = element.play();
+  if (played && typeof played.then === "function") {
+    played
+      .then(() => {
+        blocked.value.delete(message.key);
+        failed.value.delete(message.key);
+        refreshSets();
+        playingKey.value = message.key;
+      })
+      .catch(() => {
+        failed.value.add(message.key);
+        refreshSets();
+      });
+  }
+}
+
+function onToggle() {
+  localStorage.setItem(LS_AUTOPLAY, autoVoice.value ? "1" : "0");
+  if (autoVoice.value) pump();
+}
+
+/** One pointer gesture is enough to unlock audio playback for the page. */
+function unlockOnGesture() {
+  localStorage.setItem(LS_GESTURE, "1");
+  pump();
 }
 
 async function send() {
@@ -61,13 +186,15 @@ async function send() {
 }
 
 onMounted(async () => {
+  window.addEventListener("pointerdown", unlockOnGesture, { once: true, capture: true });
   await pull();
   scrollDown();
-  timer = setInterval(pull, 2500);
+  timer = setInterval(pull, POLL_INTERVAL_MS);
 });
 
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
+  window.removeEventListener("pointerdown", unlockOnGesture, { capture: true });
 });
 </script>
 
@@ -76,14 +203,32 @@ onBeforeUnmount(() => {
     <div ref="list" class="list">
       <p v-if="messages.length === 0" class="empty">还没有消息。发一句，群里的节点都会收到。</p>
       <div
-        v-for="(message, index) in messages"
-        :key="index"
+        v-for="message in messages"
+        :key="message.key"
         class="msg"
         :class="{ mine: message.from === 'top' }"
       >
         <div class="bubbleWrap">
           <span class="who">{{ message.from }}</span>
-          <div class="bubble">{{ message.text }}</div>
+          <div class="bubble">{{ message.body }}</div>
+          <audio
+            v-if="message.voice"
+            :ref="(element) => setAudio(message.key, element)"
+            class="audio"
+            :src="message.voice"
+            controls
+            preload="auto"
+            @ended="onEnded(message)"
+            @error="onError(message)"
+          ></audio>
+          <button
+            v-if="message.voice && (blocked.has(message.key) || failed.has(message.key))"
+            class="playBtn"
+            type="button"
+            @click="playNow(message)"
+          >
+            ▶ 播放语音
+          </button>
         </div>
       </div>
     </div>
@@ -107,7 +252,13 @@ onBeforeUnmount(() => {
         {{ sending ? "发送中…" : "发送" }}
       </button>
     </form>
-    <p class="hint">左边选「发给全部」就是群发；选具体节点只发给它。</p>
+    <div class="footerRow">
+      <p class="hint">左边选「发给全部」就是群发；选具体节点只发给它。</p>
+      <label class="toggle">
+        <input v-model="autoVoice" type="checkbox" @change="onToggle" />
+        语音自动播放
+      </label>
+    </div>
   </div>
 </template>
 
@@ -131,6 +282,29 @@ onBeforeUnmount(() => {
   margin: 10px 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.footerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .msg {
@@ -172,6 +346,29 @@ onBeforeUnmount(() => {
 
 .msg.mine .bubble {
   background: var(--line);
+}
+
+.audio {
+  width: 240px;
+  max-width: 100%;
+  height: 32px;
+  margin-top: 2px;
+}
+
+.playBtn {
+  margin-top: 2px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.playBtn:hover {
+  background: var(--hover);
 }
 
 .row {
@@ -233,12 +430,6 @@ onBeforeUnmount(() => {
   color: var(--muted);
   border-color: var(--line);
   cursor: default;
-}
-
-.hint {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 .error {
