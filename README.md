@@ -41,6 +41,25 @@
 - **单一会话职责**：任务按任务族分会话（工作区 + 标题固定、幂等复用）；对端会话只负责收发，执行交给对应任务族的本机会话。
 - **零依赖中继**：`hub/hub.py` 单文件，Python 3.10+ 标准库。
 - **可自托管**：中继 + 网页 + 系统服务部署见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+- **可选配套**：[dsh-session-comm](https://github.com/wzqfwanj/dsh-session-comm)（会话编排 list/ensure/send/delete），落实「任务族 → 会话」映射。
+
+## 配套推荐：dsh-session-comm（会话通信插件）
+
+[dsh-session-comm](https://github.com/wzqfwanj/dsh-session-comm) 让 agent 能按「工作区 + 标题」在本机**查找 / 创建 / 注入 / 归档**会话，是把上面「单一会话职责」落到实处的编排工具（recommended companion，非必需）。
+
+- **能力（四个工具）**
+  - `session_comm_list`：按工作区 / 标题 / 任务族列出会话，识别空白、归档与孤儿会话；
+  - `session_comm_ensure`：按「工作区 + 标题」find-or-create，幂等创建具名会话；
+  - `session_comm_send`：向目标会话注入消息并确认 turn 已启动，可带 `taskId` 关联来源任务；
+  - `session_comm_delete`：归档或删除会话，带保护规则（拒绝当前 / 运行中 / 他人的会话）与审计日志。
+- **为什么配合用**：dsh-peer-link 负责**跨机收发**，dsh-session-comm 负责**本机会话编排**；两者组合就是「平台分发 → DSH 拆解 → 单一会话执行」的完整闭环。
+- **安装**（无需额外配置）：
+  ```bash
+  git clone https://github.com/wzqfwanj/dsh-session-comm
+  dsh plugin --profile <profile> add <clone>/dsh-session-comm
+  ```
+  或在 Plugins 页 `install_bundle` 指向 clone 下的 bundle 目录；安装细节见该仓库 README。
+- **说明**：**不装也能正常收发**——dsh-peer-link 不强依赖它（可选增强，缺失自动降级）；装了只是多了会话编排便利：对端会话的工具允许列表会自动多放行 `session_comm_list` / `session_comm_send`，未安装时自动回退到四个基础消息工具（日志里可见 `agent-restrict-retry` → `agent-restricted`）。
 
 ## 快速开始（陌生人路径，三选一）
 
@@ -196,7 +215,7 @@ web.py 的关键项（完整清单见 [examples/web.env.example](examples/web.en
 ## 实践：任务族 → 会话映射
 
 - 每个任务族固定一个「工作区 + 标题」，例如：应用控制 → `控制/应用控制`、环境探测 → `探测/环境信息`、文件操作 → `文件/读写`、语音合成 → `语音/TTS`；
-- 取会话用 **find-or-create（幂等 ensure）**：先按「工作区 + 标题」找，找不到再创建；装了会话工具插件的可直接 `session_comm_ensure`，没有就手工建一次并把 id/标题记进自己的清单——同一任务族永远复用同一个会话；
+- 取会话用 **find-or-create（幂等 ensure）**：先按「工作区 + 标题」找，找不到再创建；装了 [dsh-session-comm](https://github.com/wzqfwanj/dsh-session-comm) 的可直接用 `session_comm_ensure`，没有就手工建一次并把 id/标题记进自己的清单——同一任务族永远复用同一个会话；
 - **对端会话只负责收发**：收到任务后用 `local_send` 转交给对应任务族的会话去执行；不要复用你正在对话的会话，避免上下文互相污染；
 - 维护方式：把「任务族 → 工作区/标题」写成一张表（或运行手册的一节），新增/调整任务族只改这一处；会话改标题会让匹配失效，改名前先更新映射。
 
