@@ -112,6 +112,12 @@ onBeforeUnmount(() => {
   max-height: 420px;
   overflow-y: auto;
   padding: 12px 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.list::-webkit-scrollbar {
+  display: none;
 }
 
 .empty {
