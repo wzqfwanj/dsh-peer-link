@@ -291,17 +291,20 @@ onBeforeUnmount(() => {
 <template>
   <div class="chat">
     <div class="topRow">
-      <div class="tabs">
-        <button
-          v-for="channel in channels"
-          :key="channel.key"
-          class="tab"
-          :class="{ on: channel.key === active }"
-          type="button"
-          @click="switchChannel(channel.key)"
-        >
-          {{ channel.label }}
-        </button>
+      <div class="tabsWrap">
+        <div class="tabs" role="group" aria-label="聊天对象">
+          <button
+            v-for="channel in channels"
+            :key="channel.key"
+            class="tab"
+            :class="{ on: channel.key === active }"
+            type="button"
+            :aria-pressed="channel.key === active"
+            @click="switchChannel(channel.key)"
+          >
+            {{ channel.label }}
+          </button>
+        </div>
       </div>
       <label class="toggle">
         <input v-model="autoVoice" type="checkbox" @change="onToggle" />
@@ -412,6 +415,9 @@ onBeforeUnmount(() => {
 
 .topRow {
   flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -419,26 +425,57 @@ onBeforeUnmount(() => {
   padding: 0 4px 6px;
 }
 
+.tabsWrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.tabsWrap::-webkit-scrollbar {
+  display: none;
+}
+
+/* Segmented control: a light track with a white active pill. */
 .tabs {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: #f2f3f5;
+  white-space: nowrap;
 }
 
 .tab {
-  padding: 4px 10px;
-  border: 1px solid var(--line);
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  padding: 6px 14px;
   border-radius: 999px;
   background: transparent;
-  color: var(--muted);
+  color: #666;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.4;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.tab:hover:not(.on) {
+  background: rgba(0, 0, 0, 0.06);
+  color: #333;
 }
 
 .tab.on {
-  border-color: var(--fg);
-  color: var(--fg);
+  background: #fff;
+  color: #1f2328;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.tab:focus-visible {
+  outline: 2px solid #666;
+  outline-offset: 2px;
 }
 
 .toggle {
