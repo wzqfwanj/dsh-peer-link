@@ -152,3 +152,17 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   `/etc/systemd/system/dsh-peer-web.service.d/data.conf` 的 `ReadWritePaths=` 放行（主 unit 是 ProtectSystem=strict）。
 - 边界：hub 自己的队列仍是内存 + ack 即丢；持久化只保证"已经被 web 收下并写入"的消息，hub 重启不影响这份历史。
 - 前端：打开页面时把首次载入的最大 index 记为基线，历史语音不自动播，悬停气泡显示小喇叭、点气泡可播；之后新到达的语音才自动播。
+
+
+## 聊天历史按通道隔离（web.py / ChatPanel.vue）
+
+- `messages` 增加 `channel` 列：`all`（群发/未知）、或具体 peer id（如 `local`、`laptop`）。
+- 写入规则：POST `/api/chat` 的 `target` 是单个 peer → 该 peer 的通道；广播（无 target 或路由到多台）→ `all`。
+  入站：peer 的回复按发送者归入其通道（来自平台自己的消息回落 `all`）。
+- 迁移：旧库启动时自动 `ALTER TABLE ... ADD COLUMN channel DEFAULT 'all'`，并把 `sender <> 'top'` 的旧行归到发送者通道，
+  其余（页面发出但没记录目标）留在 `all`。
+- 读接口：`GET /api/chat?since=<id>&channel=<ch>`，只返回该通道；**不带 `channel` 时按 `all` 返回**（向后兼容）。
+  返回 `{channel, index, messages:[{id, from, text, at, audioUrl, channel}]}`；`index` 是该通道的游标（最后一条 id）。
+- 前端：顶部通道页签「全部 / local / laptop」（由 `targets` 生成），每个通道独立消息列表、独立 since、独立草稿；
+  切换通道即重新载入该通道历史（不自动播放）；只有当前通道的新到达语音会自动播，历史语音悬停显示 🔊、点气泡可播。
+- 广播只进 `all` 通道，不会同时出现在子通道里。

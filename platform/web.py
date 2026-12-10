@@ -192,10 +192,11 @@ class Chat:
     and keeps the monotonic `id` used as the client's `since` cursor.
     """
 
-    def __init__(self, path: str, keep: int) -> None:
+    def __init__(self, path: str, keep: int, self_peer: str = "top") -> None:
         self.lock = threading.Lock()
         self.cursor = 0
         self.keep = max(1, keep)
+        self.self_peer = self_peer
         self.index = 0
         self.messages: list[dict[str, Any]] = []
         self.db: sqlite3.Connection | None = None
@@ -211,65 +212,92 @@ class Chat:
                 "sender TEXT NOT NULL,"
                 "text TEXT NOT NULL,"
                 "at REAL NOT NULL,"
-                "audio_url TEXT)"
+                "audio_url TEXT,"
+                "channel TEXT NOT NULL DEFAULT 'all')"
             )
             self.db.commit()
+            columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
+            if "channel" not in columns:
+                # Legacy rows: a peer's own messages go to that peer's channel;
+                # anything sent by the page (no recorded target) falls back to 'all'.
+                self.db.execute("ALTER TABLE messages ADD COLUMN channel TEXT NOT NULL DEFAULT 'all'")
+                self.db.execute("UPDATE messages SET channel = sender WHERE sender <> ?", (self.self_peer,))
+                self.db.commit()
             row = self.db.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()
             self.index = int(row[0] or 0)
         except (OSError, sqlite3.Error) as exc:
             print(f"[web] chat persistence disabled: {exc!r}", flush=True)
             self.db = None
 
-    def _append_memory(self, sender: str, text: str, at: float) -> None:
+    def _append_memory(self, sender: str, text: str, at: float, channel: str) -> None:
         self.index += 1
         self.messages.append(
-            {"id": self.index, "from": sender, "text": text, "at": at, "audioUrl": voice_url_of(text)}
+            {
+                "id": self.index,
+                "from": sender,
+                "text": text,
+                "at": at,
+                "audioUrl": voice_url_of(text),
+                "channel": channel,
+            }
         )
         if len(self.messages) > self.keep:
             self.messages = self.messages[-self.keep:]
 
-    def append(self, sender: str, text: str, at: float | None = None) -> None:
+    def append(self, sender: str, text: str, at: float | None = None, channel: str = "all") -> None:
         moment = float(at or time.time())
         with self.lock:
             if self.db is None:
-                self._append_memory(sender, text, moment)
+                self._append_memory(sender, text, moment, channel)
                 return
             try:
                 cursor = self.db.execute(
-                    "INSERT INTO messages(sender, text, at, audio_url) VALUES(?,?,?,?)",
-                    (sender, text, moment, voice_url_of(text)),
+                    "INSERT INTO messages(sender, text, at, audio_url, channel) VALUES(?,?,?,?,?)",
+                    (sender, text, moment, voice_url_of(text), channel),
                 )
                 self.index = int(cursor.lastrowid or self.index)
                 self.db.execute("DELETE FROM messages WHERE id <= ?", (self.index - self.keep,))
                 self.db.commit()
             except sqlite3.Error as exc:
                 print(f"[web] chat write failed: {exc!r}", flush=True)
-                self._append_memory(sender, text, moment)
+                self._append_memory(sender, text, moment, channel)
 
-    def since(self, index: int) -> dict[str, Any]:
+    def since(self, index: int, channel: str = "all") -> dict[str, Any]:
+        index = max(0, index)
         with self.lock:
             if self.db is not None:
                 try:
                     rows = self.db.execute(
-                        "SELECT id, sender, text, at, audio_url FROM messages WHERE id > ? ORDER BY id ASC LIMIT 500",
-                        (max(0, index),),
+                        "SELECT id, sender, text, at, audio_url, channel FROM messages"
+                        " WHERE channel = ? AND id > ? ORDER BY id ASC LIMIT 500",
+                        (channel, index),
                     ).fetchall()
                     return {
-                        "index": self.index,
+                        "channel": channel,
+                        "index": rows[-1][0] if rows else index,
                         "messages": [
-                            {"id": row[0], "from": row[1], "text": row[2], "at": row[3], "audioUrl": row[4]}
+                            {
+                                "id": row[0],
+                                "from": row[1],
+                                "text": row[2],
+                                "at": row[3],
+                                "audioUrl": row[4],
+                                "channel": row[5],
+                            }
                             for row in rows
                         ],
                     }
                 except sqlite3.Error as exc:
                     print(f"[web] chat read failed: {exc!r}", flush=True)
+            rows = [m for m in self.messages if m["channel"] == channel and m["id"] > index][:500]
             return {
-                "index": self.index,
-                "messages": [message for message in self.messages if message["id"] > index][:500],
+                "channel": channel,
+                "index": rows[-1]["id"] if rows else index,
+                "messages": rows,
             }
 
 
-CHAT = Chat(CFG.chat_db, CFG.chat_keep)
+CHAT = Chat(CFG.chat_db, CFG.chat_keep, CFG.chat_peer)
 
 
 def hub_call(
@@ -302,7 +330,13 @@ def chat_poller() -> None:
             backoff = 1.0
             ids = []
             for message in payload.get("messages") or []:
-                CHAT.append(str(message.get("from") or "?"), str(message.get("text") or ""), message.get("ts"))
+                sender = str(message.get("from") or "?")
+                CHAT.append(
+                    sender,
+                    str(message.get("text") or ""),
+                    message.get("ts"),
+                    channel=sender if sender != CFG.chat_peer else "all",
+                )
                 ids.append(message.get("id"))
             if ids:
                 try:
@@ -442,7 +476,8 @@ class Handler(BaseHTTPRequestHandler):
                     since = int(query.get("since", ["0"])[0])
                 except ValueError:
                     since = 0
-                self._json(200, {**CHAT.since(max(0, since)), "targets": CFG.chat_targets})
+                channel = (query.get("channel", ["all"])[0] or "all").strip()
+                self._json(200, {**CHAT.since(max(0, since), channel), "targets": CFG.chat_targets})
                 return
             if path in ("/", "/index.html"):
                 self._serve_file(CFG.web_dist / "index.html", ".html")
@@ -475,16 +510,17 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": "消息不能为空"})
                     return
                 text = text.strip()[:4000]
-                CHAT.append(CFG.chat_peer, text)
                 # An explicit picker target wins over the text heuristics.
                 requested = payload.get("target") if isinstance(payload, dict) else ""
                 if isinstance(requested, str) and requested in CFG.chat_targets:
                     targets, body = [requested], text
                 else:
                     targets, body = route_chat(text)
+                channel = targets[0] if len(targets) == 1 else "all"
+                CHAT.append(CFG.chat_peer, text, channel=channel)
                 delivered = chat_send(body, targets)
-                print(f"[web] chat sent to {[d['to'] for d in delivered]}", flush=True)
-                self._json(200, {"ok": True, "delivered": delivered, "targets": targets})
+                print(f"[web] chat sent to {[d['to'] for d in delivered]} channel={channel}", flush=True)
+                self._json(200, {"ok": True, "delivered": delivered, "targets": targets, "channel": channel})
                 return
             if self.path.split("?", 1)[0] != "/api/register":
                 self._json(404, {"error": "not found"})

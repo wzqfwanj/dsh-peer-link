@@ -1,7 +1,7 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 
-/** How often the page asks the platform for new messages. */
+/** How often the page asks the platform for new messages of the active channel. */
 const POLL_INTERVAL_MS = 800;
 /** Voice URLs are only played from this bucket, and only over HTTPS. */
 const VOICE_HOSTS = new Set(["wkeeli-voice-tmp.oss-cn-shanghai.aliyuncs.com"]);
@@ -9,29 +9,41 @@ const VOICE_RE = /\n?\[\[voice:(https:\/\/[^\s\]]+?)\]\]\s*$/;
 const LS_AUTOPLAY = "peerlink.voiceAutoplay";
 const LS_GESTURE = "peerlink.voiceGesture";
 
-const messages = ref([]);
-const since = ref(0);
-const draft = ref("");
-const sending = ref(false);
+const peers = ref([]);
+const active = ref("all");
+const threads = reactive({});
+const playing = ref("");
 const error = ref("");
 const list = ref(null);
-const targets = ref([]);
-const target = ref("all");
-
-/** message keys whose audio still needs a manual start (autoplay was blocked or failed) */
-const blocked = ref(new Set());
-const failed = ref(new Set());
-/** keys the operator started by hand; those keep a small button after playback */
-const manual = ref(new Set());
-const queue = ref([]);
-const playingKey = ref("");
 const autoVoice = ref(localStorage.getItem(LS_AUTOPLAY) !== "0");
 
-const seen = new Set();
+/** key -> <audio>; keys are channel-scoped so channels never share a player. */
 const audioEls = new Map();
+/** voice keys waiting to be played, in arrival order */
+const queue = ref([]);
+const blocked = ref(new Set());
+const failed = ref(new Set());
+const manual = ref(new Set());
 let timer = null;
-// Voices that existed before this page opened are history: no autoplay.
-let baselineSet = false;
+
+const channels = computed(() => [
+  { key: "all", label: "全部" },
+  ...peers.value.map((peer) => ({ key: peer, label: peer })),
+]);
+const thread = computed(() => ensureThread(active.value));
+
+function ensureThread(channel) {
+  if (!threads[channel]) {
+    threads[channel] = {
+      messages: [],
+      since: 0,
+      loaded: false,
+      draft: "",
+      seen: new Set(),
+    };
+  }
+  return threads[channel];
+}
 
 function scrollDown() {
   nextTick(() => {
@@ -58,12 +70,6 @@ function splitVoice(text) {
   return { body, voice };
 }
 
-/** Register one <audio> element for a message key. */
-function setAudio(key, element) {
-  if (element) audioEls.set(key, element);
-  else audioEls.delete(key);
-}
-
 function refreshSets() {
   blocked.value = new Set(blocked.value);
   failed.value = new Set(failed.value);
@@ -77,49 +83,107 @@ function showSpeaker(message) {
   return manual.value.has(message.key) || blocked.value.has(message.key) || failed.value.has(message.key);
 }
 
-async function pull() {
+function keyOf(channel, message) {
+  return `${channel}|${message.from}|${message.at}|${message.text}`;
+}
+
+function appendMessage(target, channel, message, historical) {
+  const key = keyOf(channel, message);
+  if (target.seen.has(key)) return false;
+  target.seen.add(key);
+  const { body, voice } = splitVoice(String(message.text ?? ""));
+  target.messages.push({
+    key,
+    channel,
+    from: message.from,
+    at: message.at,
+    body,
+    voice,
+    historical,
+  });
+  if (voice && !historical && channel === active.value) queue.value.push(key);
+  return true;
+}
+
+function stopAudio() {
+  for (const element of audioEls.values()) {
+    try {
+      element.pause();
+    } catch {
+      // ignore
+    }
+  }
+  audioEls.clear();
+  queue.value = [];
+  playing.value = "";
+}
+
+async function loadChannel(channel) {
+  const target = ensureThread(channel);
+  stopAudio();
+  target.messages = [];
+  target.seen = new Set();
+  target.since = 0;
+  target.loaded = false;
   try {
-    const response = await fetch(`api/chat?since=${since.value}`);
+    const response = await fetch(`api/chat?since=0&channel=${encodeURIComponent(channel)}`);
     if (!response.ok) return;
     const payload = await response.json();
-    const incoming = payload.messages || [];
-    const firstLoad = !baselineSet;
-    baselineSet = true;
+    if (Array.isArray(payload.targets)) peers.value = payload.targets;
+    for (const message of payload.messages || []) appendMessage(target, channel, message, true);
+    target.since = typeof payload.index === "number" ? payload.index : 0;
+    target.loaded = true;
+    scrollDown();
+  } catch {
+    // next poll retries
+  }
+}
+
+async function pollChannel(channel) {
+  const target = ensureThread(channel);
+  if (!target.loaded) return;
+  try {
+    const response = await fetch(`api/chat?since=${target.since}&channel=${encodeURIComponent(channel)}`);
+    if (!response.ok) return;
+    const payload = await response.json();
     let added = false;
-    for (const message of incoming) {
-      const key = `${message.from}|${message.at}|${message.text}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const { body, voice } = splitVoice(String(message.text ?? ""));
-      const historical = firstLoad;
-      messages.value.push({ key, from: message.from, at: message.at, body, voice, historical });
-      if (voice && !historical) queue.value.push(key);
-      added = true;
-    }
-    if (Array.isArray(payload.targets)) targets.value = payload.targets;
-    if (typeof payload.index === "number") since.value = payload.index;
-    if (added) {
+    for (const message of payload.messages || []) added = appendMessage(target, channel, message, false) || added;
+    if (typeof payload.index === "number") target.since = payload.index;
+    if (added && channel === active.value) {
       scrollDown();
       await nextTick();
       pump();
     }
   } catch {
-    // 网络抖动忽略，下一次轮询会补上
+    // network hiccup: the next tick retries
   }
 }
 
+async function switchChannel(channel) {
+  if (channel === active.value) return;
+  active.value = channel;
+  error.value = "";
+  await loadChannel(channel);
+}
+
+/** Register one <audio> element for a message key. */
+function setAudio(key, element) {
+  if (element) audioEls.set(key, element);
+  else audioEls.delete(key);
+}
+
 /** Play the next queued voice, one at a time, in arrival order. */
-function pump() {
-  if (!autoVoice.value || playingKey.value) return;
+async function pump() {
+  if (!autoVoice.value || playing.value) return;
   while (queue.value.length > 0) {
     const key = queue.value.shift();
     const element = audioEls.get(key);
-    if (!element) continue; // element not mounted; a later pull/pump retries
-    playingKey.value = key;
+    if (!element) continue; // element not mounted yet; a later poll retries
+    playing.value = key;
     const played = element.play();
     if (played && typeof played.catch === "function") {
       played.catch((reason) => {
-        playingKey.value = "";
+        playing.value = "";
         if (reason && reason.name === "NotAllowedError") {
           blocked.value.add(key);
           queue.value.unshift(key);
@@ -134,21 +198,21 @@ function pump() {
 }
 
 function onEnded(message) {
-  if (playingKey.value === message.key) playingKey.value = "";
+  if (playing.value === message.key) playing.value = "";
   pump();
 }
 
 function onError(message) {
   failed.value.add(message.key);
   refreshSets();
-  if (playingKey.value === message.key) playingKey.value = "";
+  if (playing.value === message.key) playing.value = "";
   pump();
 }
 
 function playNow(message) {
   const element = audioEls.get(message.key);
   if (!element) return;
-  if (playingKey.value === message.key) return; // already playing; the label shows ⏸
+  if (playing.value === message.key) return;
   manual.value.add(message.key);
   refreshSets();
   const played = element.play();
@@ -158,7 +222,7 @@ function playNow(message) {
         blocked.value.delete(message.key);
         failed.value.delete(message.key);
         refreshSets();
-        playingKey.value = message.key;
+        playing.value = message.key;
       })
       .catch(() => {
         failed.value.add(message.key);
@@ -179,35 +243,32 @@ function unlockOnGesture() {
 }
 
 async function send() {
-  const text = draft.value.trim();
-  if (!text || sending.value) return;
-  sending.value = true;
+  const draft = thread.value.draft.trim();
+  if (!draft) return;
   error.value = "";
+  const channel = active.value;
   try {
     const response = await fetch("api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, ...(target.value !== "all" ? { target: target.value } : {}) }),
+      body: JSON.stringify({ text: draft, ...(channel !== "all" ? { target: channel } : {}) }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       error.value = payload.error || `发送失败（${response.status}）`;
       return;
     }
-    draft.value = "";
-    await pull();
+    thread.value.draft = "";
+    await pollChannel(channel);
   } catch (failure) {
     error.value = `发送失败：${failure?.message || failure}`;
-  } finally {
-    sending.value = false;
   }
 }
 
 onMounted(async () => {
   window.addEventListener("pointerdown", unlockOnGesture, { once: true, capture: true });
-  await pull();
-  scrollDown();
-  timer = setInterval(pull, POLL_INTERVAL_MS);
+  await loadChannel(active.value);
+  timer = setInterval(() => pollChannel(active.value), POLL_INTERVAL_MS);
 });
 
 onBeforeUnmount(() => {
@@ -219,6 +280,18 @@ onBeforeUnmount(() => {
 <template>
   <div class="chat">
     <div class="topRow">
+      <div class="tabs">
+        <button
+          v-for="channel in channels"
+          :key="channel.key"
+          class="tab"
+          :class="{ on: channel.key === active }"
+          type="button"
+          @click="switchChannel(channel.key)"
+        >
+          {{ channel.label }}
+        </button>
+      </div>
       <label class="toggle">
         <input v-model="autoVoice" type="checkbox" @change="onToggle" />
         自动播放语音
@@ -226,9 +299,11 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="list" class="list">
-      <p v-if="messages.length === 0" class="empty">还没有消息。发一句，群里的节点都会收到。</p>
+      <p v-if="thread.messages.length === 0" class="empty">
+        这个通道还没有消息。{{ active === "all" ? "发一句，全部节点都会收到。" : `发一句，只发给 ${active}。` }}
+      </p>
       <div
-        v-for="message in messages"
+        v-for="message in thread.messages"
         :key="message.key"
         class="msg"
         :class="{ mine: message.from === 'top' }"
@@ -254,10 +329,10 @@ onBeforeUnmount(() => {
             class="speaker"
             :class="{ always: !message.historical }"
             type="button"
-            :title="playingKey === message.key ? '播放中' : '播放语音'"
+            :title="playing === message.key ? '播放中' : '播放语音'"
             @click.stop="playNow(message)"
           >
-            {{ playingKey === message.key ? "⏸" : "🔊" }}
+            {{ playing === message.key ? "⏸" : "🔊" }}
           </button>
         </div>
       </div>
@@ -266,23 +341,16 @@ onBeforeUnmount(() => {
     <p v-if="error" class="error">{{ error }}</p>
 
     <form class="row" @submit.prevent="send">
-      <select v-model="target" class="select" :disabled="sending" title="发给谁">
-        <option value="all">发给全部</option>
-        <option v-for="name in targets" :key="name" :value="name">{{ name }}</option>
-      </select>
       <input
-        v-model="draft"
+        v-model="thread.draft"
         class="input"
         type="text"
         maxlength="4000"
-        placeholder="说点什么；@名字 可只发给一台"
-        :disabled="sending"
+        :placeholder="active === 'all' ? '说点什么，发给全部节点' : `说点什么，只发给 ${active}`"
       />
-      <button class="btn" type="submit" :disabled="sending || !draft.trim()">
-        {{ sending ? "发送中…" : "发送" }}
-      </button>
+      <button class="btn" type="submit" :disabled="!thread.draft.trim()">发送</button>
     </form>
-    <p class="hint">左边选「发给全部」就是群发；选具体节点只发给它。</p>
+    <p class="hint">当前通道：{{ active === "all" ? "全部（群发）" : active }}；各通道历史互相隔离。</p>
   </div>
 </template>
 
@@ -314,11 +382,34 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.footerRow {
+.topRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 0 4px 6px;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tab {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tab.on {
+  border-color: var(--fg);
+  color: var(--fg);
 }
 
 .toggle {
@@ -372,12 +463,12 @@ onBeforeUnmount(() => {
   background: var(--line);
 }
 
-.voiceAudio {
-  display: none;
-}
-
 .bubble.clickable {
   cursor: pointer;
+}
+
+.voiceAudio {
+  display: none;
 }
 
 .speaker {
@@ -405,12 +496,6 @@ onBeforeUnmount(() => {
   background: var(--hover);
 }
 
-.topRow {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 4px 6px;
-}
-
 .row {
   display: flex;
   gap: 10px;
@@ -426,21 +511,6 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--fg);
   font: inherit;
-}
-
-.select {
-  flex: none;
-  padding: 8px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-}
-
-.select:focus {
-  outline: 1px solid var(--fg);
-  outline-offset: -1px;
 }
 
 .input::placeholder {
