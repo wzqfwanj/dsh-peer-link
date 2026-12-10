@@ -23,7 +23,7 @@
 
 - **对等收发**：`peer_send` / `peer_list` / `peer_status` / `local_send` 四个工具；长轮询收、工具发、ack + hop 上限防环。
 - **安全边界**：对端消息落在专用工作区「对等通信」的会话里，这些会话**没有执行能力**（无 shell/文件/网络）；要本机干活只能用 `local_send` 转给本地会话。
-- **网页群聊**：通道隔离（全部 / local / laptop）、粘贴或拖拽图片、入站消息自动 TTS、`[[speak:摘要]]` 控制朗读、签名媒体 URL。
+- **网页聊天**：按节点隔离通道（local / laptop，不做群发）、粘贴或拖拽图片、入站消息自动 TTS、`[[speak:摘要]]` 控制朗读、签名媒体 URL。
 - **零依赖中继**：`hub/hub.py` 单文件，Python 3.10+ 标准库。
 - **可自托管**：中继 + 网页 + 系统服务部署见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
