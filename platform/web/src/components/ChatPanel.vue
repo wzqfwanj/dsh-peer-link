@@ -15,6 +15,7 @@ const playing = ref("");
 const error = ref("");
 const list = ref(null);
 const dragging = ref(false);
+const sending = ref(false);
 
 /** key -> <audio>; keys are channel-scoped so channels never share a player. */
 const audioEls = new Map();
@@ -426,6 +427,7 @@ function onDrop(event) {
 }
 
 async function send() {
+  if (sending.value) return; // a double click must not post the same message twice
   const target = thread.value;
   const draft = target.draft.trim();
   // One message carries the text and every attached image together.
@@ -438,6 +440,7 @@ async function send() {
     return;
   }
   error.value = "";
+  sending.value = true;
   try {
     const response = await fetch("api/chat", {
       method: "POST",
@@ -455,6 +458,8 @@ async function send() {
     scrollDown();
   } catch (failure) {
     error.value = `发送失败：${failure?.message || failure}`;
+  } finally {
+    sending.value = false;
   }
 }
 
@@ -595,8 +600,12 @@ onBeforeUnmount(() => {
         maxlength="4000"
         :placeholder="`说点什么，只发给 ${active}`"
       />
-      <button class="btn" type="submit" :disabled="!thread.draft.trim() && thread.images.length === 0">
-        发送
+      <button
+        class="btn"
+        type="submit"
+        :disabled="sending || (!thread.draft.trim() && thread.images.length === 0)"
+      >
+        {{ sending ? "发送中…" : "发送" }}
       </button>
     </form>
   </div>

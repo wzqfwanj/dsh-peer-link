@@ -428,23 +428,32 @@ def pcm_to_wav(pcm: bytes, rate: int = 24000) -> bytes:
     )
 
 
-def speech_text(text: str) -> tuple[str, str]:
-    """Pick what to read aloud and clamp it.
-
-    A `[[speak:...]]` marker is the spoken version of the message (short by
-    design); when absent the plain body is spoken, truncated to
-    `TTS_FALLBACK_CHARS` so a long message cannot block the voice for seconds.
-    """
-    match = SPEAK_MARK_RE.search(text)
-    source = "speak" if match else "body"
-    raw = match.group(1) if match else text
-    cleaned = IMAGE_MARK_RE.sub(" ", raw)
+def _strip_marks(text: str) -> str:
+    """Remove every marker and collapse whitespace."""
+    cleaned = IMAGE_MARK_RE.sub(" ", text)
     cleaned = VOICE_MARK_RE.sub(" ", cleaned)
     cleaned = SPEAK_MARK_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\[\[[^\]]*\]\]", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    limit = CFG.tts_max_chars if match else CFG.tts_fallback_chars
-    return cleaned[:limit], source
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def speech_text(text: str) -> tuple[str, str]:
+    """Pick what to read aloud and clamp it.
+
+    Short messages read their visible body verbatim, even when a `[[speak:...]]`
+    marker is present: for a one-liner the spoken and visible text should match.
+    Only when the body is longer than `TTS_FALLBACK_CHARS` does a `[[speak:...]]`
+    marker take over (that is the whole point of the marker: a short summary for
+    a long message). Long messages without the marker are truncated to
+    `TTS_FALLBACK_CHARS` so the voice does not take seconds on every reply.
+    """
+    body = _strip_marks(text)
+    match = SPEAK_MARK_RE.search(text)
+    if match and len(body) > CFG.tts_fallback_chars:
+        spoken = _strip_marks(match.group(1))[: CFG.tts_max_chars]
+        if spoken:
+            return spoken, "speak"
+    return body[: CFG.tts_fallback_chars], "body"
 
 
 async def synthesize_pcm(text: str) -> bytes:
@@ -548,6 +557,7 @@ class Chat:
         self.self_peer = self_peer
         self.index = 0
         self.messages: list[dict[str, Any]] = []
+        self.hub_seen: set[str] = set()
         self.db: sqlite3.Connection | None = None
         if not path:
             return
@@ -564,10 +574,21 @@ class Chat:
                 "audio_url TEXT,"
                 "audio_updated_at REAL,"
                 "image_url TEXT,"
+                "hub_id TEXT,"
                 "channel TEXT NOT NULL DEFAULT 'all')"
             )
             self.db.commit()
             columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
+            if "hub_id" not in columns:
+                self.db.execute("ALTER TABLE messages ADD COLUMN hub_id TEXT")
+                self.db.commit()
+            # Idempotency: hub deliveries are at-least-once while unacked, so the
+            # same hub id must never become a second row.
+            self.db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_hub_id ON messages(hub_id)"
+                " WHERE hub_id IS NOT NULL"
+            )
+            self.db.commit()
             if "audio_updated_at" not in columns:
                 self.db.execute("ALTER TABLE messages ADD COLUMN audio_updated_at REAL")
                 self.db.commit()
@@ -586,7 +607,15 @@ class Chat:
             print(f"[web] chat persistence disabled: {exc!r}", flush=True)
             self.db = None
 
-    def _append_memory(self, sender: str, text: str, at: float, channel: str) -> dict[str, Any]:
+    def _append_memory(
+        self, sender: str, text: str, at: float, channel: str, hub_id: str | None = None
+    ) -> dict[str, Any] | None:
+        if hub_id and hub_id in self.hub_seen:
+            return None
+        if hub_id:
+            self.hub_seen.add(hub_id)
+            if len(self.hub_seen) > 2000:
+                self.hub_seen.clear()
         self.index += 1
         record = {
             "id": self.index,
@@ -602,22 +631,34 @@ class Chat:
             self.messages = self.messages[-self.keep:]
         return record
 
-    def append(self, sender: str, text: str, at: float | None = None, channel: str = "all") -> dict[str, Any]:
+    def append(
+        self,
+        sender: str,
+        text: str,
+        at: float | None = None,
+        channel: str = "all",
+        hub_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Append one message; returns None when this hub id was already stored."""
         moment = float(at or time.time())
         with self.lock:
             if self.db is None:
-                return self._append_memory(sender, text, moment, channel)
+                return self._append_memory(sender, text, moment, channel, hub_id)
             try:
                 cursor = self.db.execute(
-                    "INSERT INTO messages(sender, text, at, audio_url, image_url, channel) VALUES(?,?,?,?,?,?)",
-                    (sender, text, moment, voice_url_of(text), image_url_of(text), channel),
+                    "INSERT INTO messages(sender, text, at, audio_url, image_url, hub_id, channel)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (sender, text, moment, voice_url_of(text), image_url_of(text), hub_id, channel),
                 )
                 self.index = int(cursor.lastrowid or self.index)
                 self.db.execute("DELETE FROM messages WHERE id <= ?", (self.index - self.keep,))
                 self.db.commit()
+            except sqlite3.IntegrityError:
+                self.db.rollback()
+                return None
             except sqlite3.Error as exc:
                 print(f"[web] chat write failed: {exc!r}", flush=True)
-                return self._append_memory(sender, text, moment, channel)
+                return self._append_memory(sender, text, moment, channel, hub_id)
             return {
                 "id": self.index,
                 "from": sender,
@@ -772,17 +813,23 @@ def chat_poller() -> None:
             ids = []
             for message in payload.get("messages") or []:
                 sender = str(message.get("from") or "?")
+                hub_id = str(message.get("id") or "") or None
                 record = CHAT.append(
                     sender,
                     str(message.get("text") or ""),
                     message.get("ts"),
                     channel=sender if sender != CFG.chat_peer else "all",
+                    hub_id=hub_id,
                 )
+                if record is None:
+                    # Already stored: a redelivered envelope, not a new message.
+                    print(f"[web] duplicate delivery skipped id={hub_id}", flush=True)
+                    ids.append(message.get("id"))
+                    continue
                 # Text lands first; the voice is attached by a background worker so
                 # a slow TTS call never delays the message itself.
                 if (
-                    record
-                    and CFG.tts_enabled
+                    CFG.tts_enabled
                     and sender != CFG.chat_peer
                     and str(record.get("text") or "").strip()
                 ):
