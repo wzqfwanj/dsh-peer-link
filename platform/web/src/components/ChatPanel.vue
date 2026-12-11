@@ -151,6 +151,47 @@ function splitImages(text) {
   return { body, images };
 }
 
+// ---- linkify: only http(s) URLs, trailing punctuation stays as plain text ----
+const LINK_RE = /https?:\/\/[^\s<>"']+/g;
+const LINK_TRAILING_RE = /[.,;:!?，。；：！？、）】》」』"'”’)\]]+$/;
+const linkPartsCache = new WeakMap();
+
+function shortenLink(url) {
+  if (url.length <= 60) return url;
+  return `${url.slice(0, 38)}…${url.slice(-16)}`;
+}
+
+/** Split visible text into text/link parts; links keep the full href in title. */
+function linkify(body) {
+  const source = String(body || "");
+  const parts = [];
+  let cursor = 0;
+  for (const match of source.matchAll(LINK_RE)) {
+    const raw = match[0];
+    const trailingMatch = raw.match(LINK_TRAILING_RE);
+    const trailing = trailingMatch ? trailingMatch[0] : "";
+    const url = trailing ? raw.slice(0, -trailing.length) : raw;
+    if (!url) continue;
+    const start = typeof match.index === "number" ? match.index : 0;
+    if (start > cursor) parts.push({ type: "text", text: source.slice(cursor, start) });
+    parts.push({ type: "link", href: url, label: shortenLink(url) });
+    if (trailing) parts.push({ type: "text", text: trailing });
+    cursor = start + raw.length;
+  }
+  if (cursor < source.length) parts.push({ type: "text", text: source.slice(cursor) });
+  if (parts.length === 0) parts.push({ type: "text", text: source });
+  return parts;
+}
+
+function linkParts(message) {
+  let parts = linkPartsCache.get(message);
+  if (!parts) {
+    parts = linkify(message.body || "");
+    linkPartsCache.set(message, parts);
+  }
+  return parts;
+}
+
 function keyOf(channel, message) {
   return `${channel}|${message.from}|${message.at}|${message.text}`;
 }
@@ -1052,7 +1093,19 @@ onBeforeUnmount(() => {
         <div class="bubbleWrap">
           <span class="who">{{ message.from }}</span>
           <div class="bubble">
-            <template v-if="message.body">{{ message.body }}</template>
+            <template v-if="message.body">
+              <template v-for="(part, index) in linkParts(message)" :key="index">
+                <a
+                  v-if="part.type === 'link'"
+                  class="bubbleLink"
+                  :href="part.href"
+                  :title="part.href"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >{{ part.label }}</a>
+                <span v-else>{{ part.text }}</span>
+              </template>
+            </template>
             <a
               v-for="(image, index) in message.images"
               :key="index"
@@ -1348,6 +1401,21 @@ onBeforeUnmount(() => {
 
 .msg.mine .bubble {
   background: var(--line);
+}
+
+/* Links inside a bubble: accent colour, underlined, wrapping allowed so the
+   whole visible label stays clickable even in a narrow bubble. */
+.bubbleLink {
+  color: var(--accent, #9ccfff);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+.bubbleLink:hover,
+.bubbleLink:focus-visible {
+  color: var(--accent-hover, #d6ebff);
+  outline: none;
 }
 
 .imageLink {
