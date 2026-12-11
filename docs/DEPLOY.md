@@ -236,9 +236,10 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   已从 UI 移除；`POST /api/asr` 接口保留（仍可用 curl/自动化调用），暂不接页面。
 
 - 语音模式（「语音模式」按钮）：连续监听（`continuous=true`），每识别完一句 final 文本就自动发到当前通道，
-  发送后清空输入并继续听；同一句 final 只发一次，发送中到达的句子排队；连续网络/服务错误 3 次后自动停止并提示。
+  发送后清空输入并继续听；同一句 final 只发一次，发送中到达的句子排队；连续网络/服务错误 3 次后自动停止。
   **切到后台不会停止**：浏览器若挂起/中断识别，`onend`/`onerror` 会按 300ms 自动重启；回到前台时若识别没在跑会立即续接。
-  后台不弹提示，恢复前台再显示。开启期间持有 Screen Wake Lock（`navigator.wakeLock.request("screen")`，不支持则忽略），
+  页面上没有任何语音状态文案（不显示“正在听/自动发送/重试/已停止”）；错误静默，只 `console.debug("[voice]", …)` 记录。
+  按钮自身高亮/脉冲即表示开启。开启期间持有 Screen Wake Lock（`navigator.wakeLock.request("screen")`，不支持则忽略），
   关闭语音模式/页面卸载时释放，回到前台重新获取。
   浏览器限制：桌面 Chrome/Edge 后台通常还能继续一段时间；手机浏览器（Safari/Chrome Android）后台一般会挂起麦克风与识别，
   属系统限制，前端只能自动续接、无法绕过——需要稳定后台听写请让页面保持前台。

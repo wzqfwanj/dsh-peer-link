@@ -28,7 +28,6 @@ let timer = null;
 // ---- voice mode: continuous listening, one auto-send per spoken sentence ----
 const speechSupported = ref(false); // Web Speech API available
 const listening = ref(false); // recognition running
-const voiceHint = ref("");
 let recognition = null;
 
 const voiceMode = ref(false);
@@ -41,7 +40,6 @@ let voiceSeen = new Set();
 let voiceErrors = 0;
 let lastVoiceSent = "";
 let lastVoiceSentAt = 0;
-let pendingVoiceHint = "";
 let wakeLock = null;
 
 // Broadcast is disabled: the "全部" tab is shown but inert, and real peer
@@ -523,17 +521,9 @@ function applyVoiceTranscript(event) {
   thread.value.draft = interim;
 }
 
-/** In the background, keep hints for the foreground instead of flashing them. */
-function voiceNotice(message) {
-  if (!message) return;
-  if (document.hidden) pendingVoiceHint = message;
-  else voiceHint.value = message;
-}
-
-function flushVoiceNotice() {
-  if (!pendingVoiceHint) return;
-  voiceHint.value = pendingVoiceHint;
-  pendingVoiceHint = "";
+/** Voice-mode problems stay silent on the page; log for debugging only. */
+function voiceLog(message) {
+  if (message) console.debug("[voice]", message);
 }
 
 function queueVoiceSend(rawText) {
@@ -565,14 +555,14 @@ async function drainVoiceQueue() {
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
-          voiceNotice(payload.error || `语音发送失败（${response.status}）`);
+          voiceLog(`send failed: ${response.status} ${payload.error || ""}`);
           continue;
         }
         thread.value.draft = "";
         await pollChannel(channel);
         scrollDown();
       } catch {
-        voiceNotice("语音发送失败，请检查网络");
+        voiceLog("send failed: network");
       }
     }
   } finally {
@@ -620,7 +610,8 @@ function scheduleVoiceRestart(delay) {
     if (!voiceMode.value) return;
     voiceRetries += 1;
     if (voiceRetries > 3) {
-      stopVoiceMode("语音识别连续中断，已停止语音模式，请手动重试");
+      voiceLog("restart limit reached, voice mode off");
+      stopVoiceMode();
       return;
     }
     startVoiceRecognition();
@@ -629,7 +620,7 @@ function scheduleVoiceRestart(delay) {
 
 function startVoiceMode() {
   if (!speechSupported.value || !recognition) {
-    voiceHint.value = "当前浏览器不支持语音模式";
+    voiceLog("voice mode unsupported");
     return;
   }
   if (voiceMode.value) return;
@@ -638,7 +629,6 @@ function startVoiceMode() {
   voiceRetries = 0;
   voiceSeen = new Set();
   voiceQueue.length = 0;
-  voiceHint.value = "";
   recognition.continuous = true;
   recognition.interimResults = true;
   acquireWakeLock();
@@ -652,14 +642,13 @@ function startVoiceMode() {
   startVoiceRecognition();
 }
 
-function stopVoiceMode(hint) {
+function stopVoiceMode() {
   if (!voiceMode.value) return;
   voiceMode.value = false;
   voiceStopping = true;
   voiceQueue.length = 0;
   clearTimeout(voiceRestartTimer);
   voiceSeen = new Set();
-  voiceNotice(hint);
   releaseWakeLock();
   if (recognition) {
     try {
@@ -672,14 +661,16 @@ function stopVoiceMode(hint) {
 }
 
 function toggleVoiceMode() {
-  if (voiceMode.value) stopVoiceMode("语音模式已关闭");
+  if (voiceMode.value) {
+    stopVoiceMode();
+    voiceLog("voice mode off");
+  }
   else startVoiceMode();
 }
 
 /** Voice mode keeps listening in the background; resuming the tab re-arms it. */
 function onVisibilityChange() {
   if (!document.hidden) {
-    flushVoiceNotice();
     if (voiceMode.value) {
       acquireWakeLock();
       if (!listening.value) startVoiceRecognition();
@@ -696,7 +687,6 @@ function setupSpeech() {
   recognition.continuous = false;
   recognition.onstart = () => {
     listening.value = true;
-    voiceHint.value = "";
     if (voiceMode.value) {
       voiceRetries = 0;
       voiceSeen = new Set();
@@ -713,22 +703,24 @@ function setupSpeech() {
     if (voiceMode.value) {
       if (event.error === "no-speech") return; // onend restarts quietly
       if (event.error === "not-allowed") {
-        stopVoiceMode("麦克风权限被拒绝，已停止语音模式");
+        voiceLog("mic permission denied, voice mode off");
+        stopVoiceMode();
         return;
       }
       if (event.error === "network" || event.error === "service-not-allowed") {
         voiceErrors += 1;
         if (voiceErrors > 3) {
-          stopVoiceMode("网络异常，语音模式已停止，请手动重试");
+          voiceLog("network error, voice mode off");
+          stopVoiceMode();
         } else {
-          voiceNotice("网络异常，语音模式正在重试…");
+          voiceLog("network error, retrying");
         }
         return;
       }
-      voiceNotice("语音识别失败，正在重试…");
+      voiceLog("recognition error, retrying");
       return;
     }
-    voiceNotice("语音识别失败，请重试");
+    voiceLog("recognition error");
   };
   speechSupported.value = true;
 }
@@ -742,7 +734,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
-  if (voiceMode.value) stopVoiceMode("");
+  if (voiceMode.value) stopVoiceMode();
   releaseWakeLock();
   clearTimeout(voiceRestartTimer);
   document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -856,12 +848,6 @@ onBeforeUnmount(() => {
       <div v-for="n in thread.uploads" :key="`upload-${n}`" class="chip chipLoading">上传中…</div>
     </div>
 
-    <p v-if="voiceMode || listening || voiceHint" class="voiceHint">
-      <span v-if="voiceMode">语音模式·正在听，说完一句自动发送</span>
-      <span v-else-if="listening">正在听，请说中文…</span>
-      <span v-else>{{ voiceHint }}</span>
-    </p>
-
     <form class="row" @submit.prevent="send">
       <input
         v-model="thread.draft"
@@ -876,11 +862,11 @@ onBeforeUnmount(() => {
         :class="{ on: voiceMode }"
         type="button"
         :aria-pressed="voiceMode ? 'true' : 'false'"
-        :title="voiceMode ? '关闭语音模式' : '开启语音模式：说一句自动发送'"
+        :title="voiceMode ? '关闭语音模式' : '开启语音模式'"
         @click="toggleVoiceMode"
       >
         <span class="voiceDot" aria-hidden="true"></span>
-        {{ voiceMode ? "语音模式·正在听" : "语音模式" }}
+        语音模式
       </button>
       <button
         class="btn"
@@ -1226,17 +1212,6 @@ onBeforeUnmount(() => {
   50% {
     box-shadow: 0 0 0 5px rgba(242, 243, 245, 0);
   }
-}
-
-.voiceHint {
-  flex: none;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 8px 4px 0;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 /* voice mode: continuous listening + auto-send one message per sentence */
