@@ -188,6 +188,14 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
 
 ## 入站消息自动 TTS（web.py）
 
+> **成本开关（默认关闭）**：`TTS_ENABLED=0` 时，`tts_worker` 在调用 DashScope 之前直接返回，
+> 只写一行 `[tts] disabled id=<n>` 日志——**不连实时接口、不产生任何费用**；新消息的 `audio_url` 保持为空。
+> 历史音频文件和 `/api/voice/<id>.wav` 签名路由完全不受影响，已有语音仍可播放。
+>
+> * 恢复：`/etc/dsh-peer-platform/web.env` 里改 `TTS_ENABLED=1` → `systemctl restart dsh-peer-web` 即可。
+> * 成本参考：omni 实时音频较贵（2026-12-10 单日约 ¥6.59）。以后可换更便宜的 TTS（如 qwen-tts / cosyvoice 系列），
+>   或改成"按需合成"（只在用户点开/需要时合成），避免每条入站消息都自动合成。
+
 - 触发：web.py 从 hub 收到 sender != top 的 peer 消息时，先立即入库（audio_url 为空），再起后台线程合成语音，
   成功后 UPDATE 该行 audio_url 与 audio_updated_at。TTS 失败只记日志，不影响聊天。
 - 模型/音色：`TTS_MODEL`（默认 qwen3.5-omni-plus-realtime）、`TTS_VOICE`（默认 Tina），走

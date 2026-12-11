@@ -135,10 +135,19 @@ class Config:
             self.asr_max_bytes = max(128 * 1024, int(env("ASR_MAX_BYTES", "2097152") or "2097152"))
         except ValueError:
             self.asr_max_bytes = 2 * 1024 * 1024
+        # Cost switch: server-side auto TTS is OFF unless TTS_ENABLED=1. History
+        # audio and /api/voice keep working either way; nothing is synthesized.
+        self.tts_switch = env("TTS_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+
+    @property
+    def tts_available(self) -> bool:
+        """DashScope credentials + audio signing key are configured."""
+        return bool(self.dashscope_key and self.dashscope_workspace and self.audio_secret)
 
     @property
     def tts_enabled(self) -> bool:
-        return bool(self.dashscope_key and self.dashscope_workspace and self.audio_secret)
+        """Synthesis is allowed: configured AND explicitly switched on."""
+        return self.tts_available and self.tts_switch
 
     @property
     def asr_enabled(self) -> bool:
@@ -527,6 +536,10 @@ async def synthesize_pcm(text: str) -> bytes:
 
 def tts_worker(message_id: int) -> None:
     """Synthesize one stored peer message and attach the signed WAV to it."""
+    if not CFG.tts_enabled:
+        # Cost switch is off: skip before touching DashScope (no request, no fee).
+        print(f"[tts] disabled id={message_id}", flush=True)
+        return
     started = time.time()
     try:
         message = CHAT.get(message_id)
@@ -941,7 +954,7 @@ def chat_poller() -> None:
                 # Text lands first; the voice is attached by a background worker so
                 # a slow TTS call never delays the message itself.
                 if (
-                    CFG.tts_enabled
+                    CFG.tts_available
                     and sender != CFG.chat_peer
                     and str(record.get("text") or "").strip()
                 ):
@@ -1430,6 +1443,7 @@ def main() -> int:
                 "chat_peer": CFG.chat_peer,
                 "chat_targets": CFG.chat_targets,
                 "tts": CFG.tts_enabled,
+                "tts_configured": CFG.tts_available,
             },
             ensure_ascii=False,
         ),
