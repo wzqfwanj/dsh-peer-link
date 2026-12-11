@@ -236,6 +236,10 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   输入框下方有一个小的「用服务端识别 / 用浏览器识别」切换（记忆在 localStorage `peerlink.asrMode`）。
   服务端模式用 Web Audio 录制 16kHz 单声道 WAV（≤30s 自动停止），转写结果追加进输入框，不自动发送。
 
+- 语音模式（「语音模式」按钮）：连续监听（`continuous=true`），每识别完一句 final 文本就自动发到当前通道，
+  发送后清空输入并继续听；关闭按钮、切到后台、组件卸载都会停止。同一句 final 只发一次，发送中到达的句子排队；
+  连续网络/服务错误 3 次后自动停止并提示。浏览器不支持 SpeechRecognition 时该按钮隐藏（单次录音/服务端模式仍可用）。
+
 ## 示例文件（自托管模板）
 
 仓库 `examples/` 下是可复制粘贴的自托管模板（不含任何真实密钥）：

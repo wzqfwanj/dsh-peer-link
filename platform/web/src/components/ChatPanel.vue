@@ -41,6 +41,18 @@ let voiceBase = "";
 const LS_ASR = "peerlink.asrMode";
 const ASR_MAX_SECONDS = 30;
 
+// ---- voice mode: continuous listening, one auto-send per spoken sentence ----
+const voiceMode = ref(false);
+const voiceBusy = ref(false);
+const voiceQueue = [];
+let voiceStopping = false;
+let voiceRetries = 0;
+let voiceRestartTimer = null;
+let voiceSeen = new Set();
+let voiceErrors = 0;
+let lastVoiceSent = "";
+let lastVoiceSentAt = 0;
+
 const voiceAvailable = computed(() => speechSupported.value || serverSupported.value);
 
 // Broadcast is disabled: the "全部" tab is shown but inert, and real peer
@@ -466,6 +478,10 @@ async function bootstrap() {
 
 /** Keep the composer in sync with final + interim recognition results. */
 function applyTranscript(event) {
+  if (voiceMode.value) {
+    applyVoiceTranscript(event);
+    return;
+  }
   let finalText = "";
   let interimText = "";
   for (let index = 0; index < event.results.length; index += 1) {
@@ -486,7 +502,146 @@ function stopSpeech() {
   }
 }
 
+function applyVoiceTranscript(event) {
+  let interim = "";
+  for (let index = 0; index < event.results.length; index += 1) {
+    const result = event.results[index];
+    if (!result || !result[0]) continue;
+    if (result.isFinal) {
+      if (voiceSeen.has(index)) continue;
+      voiceSeen.add(index);
+      voiceErrors = 0;
+      queueVoiceSend(result[0].transcript);
+    } else {
+      interim += result[0].transcript;
+    }
+  }
+  thread.value.draft = interim;
+}
+
+function queueVoiceSend(rawText) {
+  const text = String(rawText || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return; // never send empty finals
+  const now = Date.now();
+  if (text === lastVoiceSent && now - lastVoiceSentAt < 2000) return; // dedupe
+  voiceQueue.push(text);
+  drainVoiceQueue();
+}
+
+async function drainVoiceQueue() {
+  if (voiceBusy.value) return; // one in flight; new finals queue up
+  voiceBusy.value = true;
+  try {
+    while (voiceQueue.length > 0 && voiceMode.value) {
+      const text = voiceQueue.shift();
+      const channel = active.value;
+      if (!channel) break;
+      lastVoiceSent = text;
+      lastVoiceSentAt = Date.now();
+      try {
+        const response = await fetch("api/chat", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text, target: channel }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          voiceHint.value = payload.error || `语音发送失败（${response.status}）`;
+          continue;
+        }
+        thread.value.draft = "";
+        await pollChannel(channel);
+        scrollDown();
+      } catch {
+        voiceHint.value = "语音发送失败，请检查网络";
+      }
+    }
+  } finally {
+    voiceBusy.value = false;
+  }
+}
+
+function startVoiceRecognition() {
+  if (!recognition || !voiceMode.value) return;
+  clearTimeout(voiceRestartTimer);
+  try {
+    recognition.start();
+  } catch {
+    // start() throws while the previous session is still closing
+    scheduleVoiceRestart(400);
+  }
+}
+
+function scheduleVoiceRestart(delay) {
+  if (!voiceMode.value) return;
+  clearTimeout(voiceRestartTimer);
+  voiceRestartTimer = setTimeout(() => {
+    if (!voiceMode.value) return;
+    voiceRetries += 1;
+    if (voiceRetries > 3) {
+      stopVoiceMode("语音识别连续中断，已停止语音模式，请手动重试");
+      return;
+    }
+    startVoiceRecognition();
+  }, delay);
+}
+
+function startVoiceMode() {
+  if (!speechSupported.value || !recognition) {
+    voiceHint.value = "当前浏览器不支持语音模式";
+    return;
+  }
+  if (voiceMode.value) return;
+  voiceMode.value = true;
+  voiceStopping = false;
+  voiceRetries = 0;
+  voiceSeen = new Set();
+  voiceQueue.length = 0;
+  voiceHint.value = "";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  if (listening.value) {
+    try {
+      recognition.abort();
+    } catch {
+      // ignore
+    }
+  }
+  startVoiceRecognition();
+}
+
+function stopVoiceMode(hint) {
+  if (!voiceMode.value) return;
+  voiceMode.value = false;
+  voiceStopping = true;
+  voiceQueue.length = 0;
+  clearTimeout(voiceRestartTimer);
+  voiceSeen = new Set();
+  if (hint) voiceHint.value = hint;
+  if (recognition) {
+    try {
+      recognition.continuous = false;
+      recognition.abort();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function toggleVoiceMode() {
+  if (voiceMode.value) stopVoiceMode("语音模式已关闭");
+  else startVoiceMode();
+}
+
+/** Voice mode must not keep the mic hot when the tab is hidden. */
+function onVisibilityChange() {
+  if (document.hidden && voiceMode.value) stopVoiceMode("页面切到后台，语音模式已停止");
+}
+
 function toggleSpeech() {
+  if (voiceMode.value) return;
   if (!recognition) return;
   if (listening.value) {
     stopSpeech();
@@ -709,14 +864,37 @@ function setupSpeech() {
   recognition.onstart = () => {
     listening.value = true;
     voiceHint.value = "";
+    if (voiceMode.value) {
+      voiceRetries = 0;
+      voiceSeen = new Set();
+    }
   };
   recognition.onend = () => {
     listening.value = false;
+    if (voiceMode.value && !voiceStopping) scheduleVoiceRestart(300);
   };
   recognition.onresult = applyTranscript;
   recognition.onerror = (event) => {
     listening.value = false;
     if (event.error === "aborted") return;
+    if (voiceMode.value) {
+      if (event.error === "no-speech") return; // onend restarts quietly
+      if (event.error === "not-allowed") {
+        stopVoiceMode("麦克风权限被拒绝，已停止语音模式");
+        return;
+      }
+      if (event.error === "network" || event.error === "service-not-allowed") {
+        voiceErrors += 1;
+        if (voiceErrors > 3) {
+          stopVoiceMode("网络异常，语音模式已停止，请手动重试");
+        } else {
+          voiceHint.value = "网络异常，语音模式正在重试…";
+        }
+        return;
+      }
+      voiceHint.value = "语音识别失败，正在重试…";
+      return;
+    }
     if (event.error === "not-allowed") {
       voiceHint.value = "麦克风权限被拒绝，允许后可再试";
     } else if (event.error === "no-speech") {
@@ -753,11 +931,15 @@ onMounted(() => {
   setupSpeech();
   setupAsrMode();
   window.addEventListener("pointerdown", unlockOnGesture, { once: true, capture: true });
+  document.addEventListener("visibilitychange", onVisibilityChange);
   return bootstrap();
 });
 
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
+  if (voiceMode.value) stopVoiceMode("");
+  clearTimeout(voiceRestartTimer);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   if (recognition) {
     try {
       recognition.abort();
@@ -868,11 +1050,14 @@ onBeforeUnmount(() => {
     </div>
 
     <p
-      v-if="listening || recording || transcribing || voiceHint || (speechSupported && serverSupported)"
+      v-if="
+        listening || recording || transcribing || voiceMode || voiceHint || (speechSupported && serverSupported)
+      "
       class="voiceHint"
     >
       <span v-if="transcribing">识别中…</span>
       <span v-else-if="recording">正在录音…再点麦克风停止（最长 {{ ASR_MAX_SECONDS }} 秒）</span>
+      <span v-else-if="voiceMode">语音模式·正在听，说完一句自动发送</span>
       <span v-else-if="listening">正在听，请说中文…</span>
       <span v-else-if="voiceHint">{{ voiceHint }}</span>
       <button
@@ -896,9 +1081,9 @@ onBeforeUnmount(() => {
       <button
         v-if="voiceAvailable"
         class="micBtn"
-        :class="{ listening: listening || recording }"
+        :class="{ listening: listening || recording || voiceMode }"
         type="button"
-        :disabled="transcribing"
+        :disabled="transcribing || voiceMode"
         :title="
           transcribing
             ? '识别中…'
@@ -931,6 +1116,18 @@ onBeforeUnmount(() => {
             d="M3.5 7.25a.75.75 0 0 1 .75.75 3.75 3.75 0 0 0 7.5 0 .75.75 0 0 1 1.5 0 5.25 5.25 0 0 1-4.5 5.2v1.3h1.75a.75.75 0 0 1 0 1.5h-5a.75.75 0 0 1 0-1.5H7.25v-1.3a5.25 5.25 0 0 1-4.5-5.2.75.75 0 0 1 .75-.75Z"
           />
         </svg>
+      </button>
+      <button
+        v-if="speechSupported"
+        class="voiceModeBtn"
+        :class="{ on: voiceMode }"
+        type="button"
+        :aria-pressed="voiceMode ? 'true' : 'false'"
+        :title="voiceMode ? '关闭语音模式' : '开启语音模式：说一句自动发送'"
+        @click="toggleVoiceMode"
+      >
+        <span class="voiceDot" aria-hidden="true"></span>
+        {{ voiceMode ? "语音模式·正在听" : "语音模式" }}
       </button>
       <button
         class="btn"
@@ -1326,7 +1523,56 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
+/* voice mode: continuous listening + auto-send one message per sentence */
+.voiceModeBtn {
+  flex: none;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.voiceModeBtn:hover {
+  color: var(--fg);
+  border-color: var(--fg);
+  background: var(--hover);
+}
+
+.voiceModeBtn.on {
+  color: var(--fg);
+  border-color: var(--fg);
+  background: var(--hover);
+  animation: micPulse 1.4s ease-in-out infinite;
+}
+
+.voiceDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+
+.voiceModeBtn.on .voiceDot {
+  opacity: 1;
+}
+
 @media (max-width: 599px) {
+  .voiceModeBtn {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
   .chat {
     --chat-width: calc(100vw - 16px);
     --chat-height: 70vh;
