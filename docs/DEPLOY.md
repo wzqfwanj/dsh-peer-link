@@ -232,9 +232,8 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   `ASR_TIMEOUT_SECONDS`（默认 30）、`ASR_MAX_BYTES`（默认 2097152 = 2MB）。
 - 隐私：音频只在本进程内存里转成 base64 发走，**不落盘、不保留**；日志只记字节数/耗时/字数。
 - 实测延迟（服务器直连）：0.7s 音频 → 0.70s 出字；12s 音频 → 0.79s 出字（含 HTTP 往返约 0.83s）。
-- 前端：浏览器识别在 `network` / `service-not-allowed` 时自动切到服务端模式并提示；两种模式都有时，
-  输入框下方有一个小的「用服务端识别 / 用浏览器识别」切换（记忆在 localStorage `peerlink.asrMode`）。
-  服务端模式用 Web Audio 录制 16kHz 单声道 WAV（≤30s 自动停止），转写结果追加进输入框，不自动发送。
+- 前端现状：**只保留「语音模式」**（连续识别 + 逐句自动发送）。单次麦克风、录音上传和服务端/浏览器识别切换
+  已从 UI 移除；`POST /api/asr` 接口保留（仍可用 curl/自动化调用），暂不接页面。
 
 - 语音模式（「语音模式」按钮）：连续监听（`continuous=true`），每识别完一句 final 文本就自动发到当前通道，
   发送后清空输入并继续听；同一句 final 只发一次，发送中到达的句子排队；连续网络/服务错误 3 次后自动停止并提示。
@@ -243,7 +242,7 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
   关闭语音模式/页面卸载时释放，回到前台重新获取。
   浏览器限制：桌面 Chrome/Edge 后台通常还能继续一段时间；手机浏览器（Safari/Chrome Android）后台一般会挂起麦克风与识别，
   属系统限制，前端只能自动续接、无法绕过——需要稳定后台听写请让页面保持前台。
-  浏览器不支持 SpeechRecognition 时该按钮隐藏（单次录音/服务端模式仍可用）。
+  浏览器不支持 SpeechRecognition 时该按钮隐藏；服务端 ASR 接口（`/api/asr`）保留但页面不再调用。
 
 ## 示例文件（自托管模板）
 
