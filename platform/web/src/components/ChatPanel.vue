@@ -52,6 +52,8 @@ let voiceSeen = new Set();
 let voiceErrors = 0;
 let lastVoiceSent = "";
 let lastVoiceSentAt = 0;
+let pendingVoiceHint = "";
+let wakeLock = null;
 
 const voiceAvailable = computed(() => speechSupported.value || serverSupported.value);
 
@@ -519,6 +521,19 @@ function applyVoiceTranscript(event) {
   thread.value.draft = interim;
 }
 
+/** In the background, keep hints for the foreground instead of flashing them. */
+function voiceNotice(message) {
+  if (!message) return;
+  if (document.hidden) pendingVoiceHint = message;
+  else voiceHint.value = message;
+}
+
+function flushVoiceNotice() {
+  if (!pendingVoiceHint) return;
+  voiceHint.value = pendingVoiceHint;
+  pendingVoiceHint = "";
+}
+
 function queueVoiceSend(rawText) {
   const text = String(rawText || "")
     .replace(/\s+/g, " ")
@@ -548,19 +563,41 @@ async function drainVoiceQueue() {
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
-          voiceHint.value = payload.error || `语音发送失败（${response.status}）`;
+          voiceNotice(payload.error || `语音发送失败（${response.status}）`);
           continue;
         }
         thread.value.draft = "";
         await pollChannel(channel);
         scrollDown();
       } catch {
-        voiceHint.value = "语音发送失败，请检查网络";
+        voiceNotice("语音发送失败，请检查网络");
       }
     }
   } finally {
     voiceBusy.value = false;
   }
+}
+
+async function acquireWakeLock() {
+  if (wakeLock || !("wakeLock" in navigator)) return;
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => {
+      wakeLock = null;
+    });
+  } catch {
+    wakeLock = null; // unsupported or refused: voice mode still works
+  }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLock) return;
+  try {
+    await wakeLock.release();
+  } catch {
+    // already released
+  }
+  wakeLock = null;
 }
 
 function startVoiceRecognition() {
@@ -602,6 +639,7 @@ function startVoiceMode() {
   voiceHint.value = "";
   recognition.continuous = true;
   recognition.interimResults = true;
+  acquireWakeLock();
   if (listening.value) {
     try {
       recognition.abort();
@@ -619,7 +657,8 @@ function stopVoiceMode(hint) {
   voiceQueue.length = 0;
   clearTimeout(voiceRestartTimer);
   voiceSeen = new Set();
-  if (hint) voiceHint.value = hint;
+  voiceNotice(hint);
+  releaseWakeLock();
   if (recognition) {
     try {
       recognition.continuous = false;
@@ -635,9 +674,15 @@ function toggleVoiceMode() {
   else startVoiceMode();
 }
 
-/** Voice mode must not keep the mic hot when the tab is hidden. */
+/** Voice mode keeps listening in the background; resuming the tab re-arms it. */
 function onVisibilityChange() {
-  if (document.hidden && voiceMode.value) stopVoiceMode("页面切到后台，语音模式已停止");
+  if (!document.hidden) {
+    flushVoiceNotice();
+    if (voiceMode.value) {
+      acquireWakeLock();
+      if (!listening.value) startVoiceRecognition();
+    }
+  }
 }
 
 function toggleSpeech() {
@@ -888,11 +933,11 @@ function setupSpeech() {
         if (voiceErrors > 3) {
           stopVoiceMode("网络异常，语音模式已停止，请手动重试");
         } else {
-          voiceHint.value = "网络异常，语音模式正在重试…";
+          voiceNotice("网络异常，语音模式正在重试…");
         }
         return;
       }
-      voiceHint.value = "语音识别失败，正在重试…";
+      voiceNotice("语音识别失败，正在重试…");
       return;
     }
     if (event.error === "not-allowed") {
@@ -938,6 +983,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
   if (voiceMode.value) stopVoiceMode("");
+  releaseWakeLock();
   clearTimeout(voiceRestartTimer);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   if (recognition) {
