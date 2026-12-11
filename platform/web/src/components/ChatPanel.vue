@@ -25,13 +25,23 @@ const queue = ref([]);
 const playedIds = new Set();
 let timer = null;
 
-// ---- voice input: browser Web Speech API only (no CDN, no external ASR) ----
-const speechSupported = ref(false);
-const listening = ref(false);
+// ---- voice input: browser Web Speech API + server ASR fallback ----
+const speechSupported = ref(false); // Web Speech API available
+const serverSupported = ref(false); // MediaRecorder path available
+const listening = ref(false); // browser recognition running
+const recording = ref(false); // server-mode recording running
+const transcribing = ref(false); // upload/inference in flight
+const asrMode = ref("browser"); // "browser" | "server"
 const voiceHint = ref("");
 let recognition = null;
+let recorder = null;
 /** text already in the box when the current utterance started */
 let voiceBase = "";
+
+const LS_ASR = "peerlink.asrMode";
+const ASR_MAX_SECONDS = 30;
+
+const voiceAvailable = computed(() => speechSupported.value || serverSupported.value);
 
 // Broadcast is disabled: the "全部" tab is shown but inert, and real peer
 // channels follow it.
@@ -504,6 +514,191 @@ function toggleSpeech() {
   }
 }
 
+function serverRecorderReady() {
+  return Boolean(
+    typeof navigator !== "undefined" &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === "function" &&
+      (window.AudioContext || window.webkitAudioContext),
+  );
+}
+
+/** Average the browser's sample rate down to 16 kHz mono (what ASR expects). */
+function downsample(samples, inputRate, outputRate) {
+  if (!inputRate || inputRate <= outputRate) return samples;
+  const ratio = inputRate / outputRate;
+  const length = Math.max(1, Math.floor(samples.length / ratio));
+  const out = new Float32Array(length);
+  for (let index = 0; index < length; index += 1) {
+    const start = Math.floor(index * ratio);
+    const end = Math.min(samples.length, Math.floor((index + 1) * ratio));
+    let sum = 0;
+    for (let cursor = start; cursor < end; cursor += 1) sum += samples[cursor];
+    out[index] = sum / Math.max(1, end - start);
+  }
+  return out;
+}
+
+function encodeWav(samples, sampleRate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeAscii = (offset, value) => {
+    for (let index = 0; index < value.length; index += 1) {
+      view.setUint8(offset + index, value.charCodeAt(index));
+    }
+  };
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let index = 0; index < samples.length; index += 1) {
+    const clamped = Math.max(-1, Math.min(1, samples[index]));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function setAsrMode(mode, hint) {
+  asrMode.value = mode;
+  try {
+    localStorage.setItem(LS_ASR, mode);
+  } catch {
+    // private mode: keep the in-memory choice only
+  }
+  if (hint) voiceHint.value = hint;
+}
+
+function switchAsrMode() {
+  if (listening.value) stopSpeech();
+  if (recording.value) stopRecording();
+  if (asrMode.value === "server") setAsrMode("browser", "已切换到浏览器识别");
+  else setAsrMode("server", "已切换到服务端识别");
+}
+
+async function startRecording() {
+  if (recording.value || transcribing.value) return;
+  voiceHint.value = "";
+  if (!serverSupported.value) {
+    voiceHint.value = "当前浏览器不支持录音";
+    return;
+  }
+  try {
+    // Create the context synchronously inside the click gesture, then resume it
+    // after getUserMedia: some browsers suspend contexts created later.
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    const context = new AudioCtor();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    });
+    if (context.state === "suspended") await context.resume();
+    const source = context.createMediaStreamSource(stream);
+    const processor = context.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    processor.onaudioprocess = (event) => {
+      chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+    };
+    source.connect(processor);
+    processor.connect(context.destination);
+    recorder = {
+      context,
+      stream,
+      source,
+      processor,
+      chunks,
+      rate: context.sampleRate,
+      timer: setTimeout(() => stopRecording(), ASR_MAX_SECONDS * 1000),
+    };
+    recording.value = true;
+  } catch (failure) {
+    if (failure && failure.name === "NotAllowedError") voiceHint.value = "麦克风权限被拒绝，允许后可再试";
+    else if (failure && failure.name === "NotFoundError") voiceHint.value = "没有找到麦克风";
+    else voiceHint.value = "无法开始录音，请检查麦克风";
+  }
+}
+
+async function stopRecording() {
+  if (!recorder) return;
+  const session = recorder;
+  recorder = null;
+  recording.value = false;
+  clearTimeout(session.timer);
+  try {
+    session.processor.disconnect();
+    session.source.disconnect();
+  } catch {
+    // already torn down
+  }
+  session.stream.getTracks().forEach((track) => track.stop());
+  const total = session.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  try {
+    await session.context.close();
+  } catch {
+    // ignore
+  }
+  if (total < session.rate * 0.4) {
+    voiceHint.value = "录音太短，再说一次";
+    return;
+  }
+  const merged = new Float32Array(total);
+  let offset = 0;
+  session.chunks.forEach((chunk) => {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  });
+  const wav = encodeWav(downsample(merged, session.rate, 16000), 16000);
+  await uploadRecording(wav);
+}
+
+async function uploadRecording(blob) {
+  transcribing.value = true;
+  voiceHint.value = "识别中…";
+  try {
+    const form = new FormData();
+    form.append("audio", blob, "voice.wav");
+    const response = await fetch("api/asr", { method: "POST", body: form });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      voiceHint.value = payload.error || `识别失败（${response.status}）`;
+      return;
+    }
+    const text = String(payload.text || "").trim();
+    if (!text) {
+      voiceHint.value = "没有识别到内容，再说一次";
+      return;
+    }
+    const target = thread.value;
+    target.draft = [target.draft.trim(), text].filter(Boolean).join(" ");
+    voiceHint.value = "";
+  } catch {
+    voiceHint.value = "识别请求失败，请检查网络";
+  } finally {
+    transcribing.value = false;
+  }
+}
+
+function toggleRecording() {
+  if (transcribing.value) return;
+  if (recording.value) stopRecording();
+  else startRecording();
+}
+
+function toggleVoice() {
+  if (transcribing.value) return;
+  if (asrMode.value === "server" || !speechSupported.value) toggleRecording();
+  else toggleSpeech();
+}
+
 function setupSpeech() {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) return; // unsupported browsers keep the button hidden
@@ -522,12 +717,18 @@ function setupSpeech() {
   recognition.onerror = (event) => {
     listening.value = false;
     if (event.error === "aborted") return;
-    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+    if (event.error === "not-allowed") {
       voiceHint.value = "麦克风权限被拒绝，允许后可再试";
     } else if (event.error === "no-speech") {
       voiceHint.value = "没有听到声音，再试一次";
-    } else if (event.error === "network") {
-      voiceHint.value = "语音识别网络异常，稍后再试";
+    } else if (event.error === "network" || event.error === "service-not-allowed") {
+      // The browser sends audio to an overseas cloud service; in restricted
+      // networks that fails, so permanently fall back to our server-side ASR.
+      if (serverSupported.value) {
+        setAsrMode("server", "浏览器识别不可用，已改用服务端识别，再点麦克风说一次");
+      } else {
+        voiceHint.value = "语音识别网络异常，稍后再试";
+      }
     } else {
       voiceHint.value = "语音识别失败，请重试";
     }
@@ -535,8 +736,22 @@ function setupSpeech() {
   speechSupported.value = true;
 }
 
+function setupAsrMode() {
+  serverSupported.value = serverRecorderReady();
+  let preferred = null;
+  try {
+    preferred = localStorage.getItem(LS_ASR);
+  } catch {
+    preferred = null;
+  }
+  if (preferred === "server" && serverSupported.value) asrMode.value = "server";
+  else if (preferred === "browser" && speechSupported.value) asrMode.value = "browser";
+  else asrMode.value = speechSupported.value ? "browser" : "server";
+}
+
 onMounted(() => {
   setupSpeech();
+  setupAsrMode();
   window.addEventListener("pointerdown", unlockOnGesture, { once: true, capture: true });
   return bootstrap();
 });
@@ -546,6 +761,17 @@ onBeforeUnmount(() => {
   if (recognition) {
     try {
       recognition.abort();
+    } catch {
+      // ignore
+    }
+  }
+  if (recorder) {
+    const session = recorder;
+    recorder = null;
+    clearTimeout(session.timer);
+    session.stream.getTracks().forEach((track) => track.stop());
+    try {
+      session.context.close();
     } catch {
       // ignore
     }
@@ -641,8 +867,22 @@ onBeforeUnmount(() => {
       <div v-for="n in thread.uploads" :key="`upload-${n}`" class="chip chipLoading">上传中…</div>
     </div>
 
-    <p v-if="listening || voiceHint" class="voiceHint">
-      {{ listening ? "正在听，请说中文…" : voiceHint }}
+    <p
+      v-if="listening || recording || transcribing || voiceHint || (speechSupported && serverSupported)"
+      class="voiceHint"
+    >
+      <span v-if="transcribing">识别中…</span>
+      <span v-else-if="recording">正在录音…再点麦克风停止（最长 {{ ASR_MAX_SECONDS }} 秒）</span>
+      <span v-else-if="listening">正在听，请说中文…</span>
+      <span v-else-if="voiceHint">{{ voiceHint }}</span>
+      <button
+        v-if="speechSupported && serverSupported && !recording && !transcribing"
+        class="asrMode"
+        type="button"
+        @click="switchAsrMode"
+      >
+        {{ asrMode === "server" ? "用浏览器识别" : "用服务端识别" }}
+      </button>
     </p>
 
     <form class="row" @submit.prevent="send">
@@ -654,14 +894,33 @@ onBeforeUnmount(() => {
         :placeholder="`说点什么，只发给 ${active}`"
       />
       <button
-        v-if="speechSupported"
+        v-if="voiceAvailable"
         class="micBtn"
-        :class="{ listening }"
+        :class="{ listening: listening || recording }"
         type="button"
-        :title="listening ? '停止语音输入' : '语音输入'"
-        :aria-label="listening ? '停止语音输入' : '语音输入'"
-        :aria-pressed="listening ? 'true' : 'false'"
-        @click="toggleSpeech"
+        :disabled="transcribing"
+        :title="
+          transcribing
+            ? '识别中…'
+            : recording
+              ? '停止录音'
+              : listening
+                ? '停止语音输入'
+                : asrMode === 'server'
+                  ? '录音输入（服务端识别）'
+                  : '语音输入'
+        "
+        :aria-label="
+          transcribing
+            ? '识别中'
+            : recording || listening
+              ? '停止语音输入'
+              : asrMode === 'server'
+                ? '录音输入（服务端识别）'
+                : '语音输入'
+        "
+        :aria-pressed="listening || recording ? 'true' : 'false'"
+        @click="toggleVoice"
       >
         <!-- inline microphone icon: no CDN, no external asset -->
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor">
@@ -1036,9 +1295,35 @@ onBeforeUnmount(() => {
 
 .voiceHint {
   flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 8px 4px 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* tiny mode switch shown only when both recognition paths exist */
+.asrMode {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.asrMode:hover {
+  color: var(--fg);
+}
+
+.micBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 @media (max-width: 599px) {

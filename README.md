@@ -52,6 +52,7 @@ Ubuntu + Caddy + systemd 完整清单见 [docs/DEPLOY.md](docs/DEPLOY.md)；可�
 - **持久化**：聊天历史存 SQLite，`CHAT_KEEP` 默认保留 2000 条，重启不丢。
 - **无可见播放控件**：语音自动播；历史点气泡播放，被拦或失败时静默。
 - **媒体签名 URL**：`/api/images/*`、`/api/voice/*` 带 HMAC 签名（默认 7 天）免 SSO 读取，支持 Range。
+- **语音输入**：输入框麦克风；浏览器识别不可用时自动回退到服务端 ASR（Qwen3-ASR-Flash，音频只走内存）。
 - **可选会话编排**：配上 [dsh-session-comm](https://github.com/wzqfwanj/dsh-session-comm) 即可按任务族自动建/找会话。
 
 ### 消息标记（一处说明）

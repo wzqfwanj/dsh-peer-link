@@ -218,6 +218,24 @@ cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-peerhub-$(date +%Y%m%d-%H%M%S)
 - 点「管理」打开居中弹窗：内含「接入新机器」——输入名字后点 **生成**，提示词直接出现在同一个输入框里（只读、单行省略号、悬停 title 看全文），按钮变为 **复制**（复制全文，短暂显示「已复制」）；关闭方式：× / 点遮罩 / Esc。
 - 聊天面板固定在页面中部（宽度上限 900px，窄屏自适应）；通道页签在面板顶部。
 
+## 服务端语音识别（web.py `/api/asr`）
+
+网页聊天框的语音输入优先用浏览器 Web Speech API；它在受限网络里会报 `network`，
+此时前端自动切到“录音 + 服务端识别”，不会再弹浏览器云识别。
+
+- 路由：`POST /api/asr`（multipart，字段 `audio`，只接受 WAV，≤`ASR_MAX_BYTES` 默认 2MB）；
+  和网页同源、同 SSO 保护，不额外暴露端口。
+- 模型/端点：`qwen3-asr-flash`，走 DashScope OpenAI 兼容接口
+  `https://{DASHSCOPE_WORKSPACE_ID}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions`；
+  请求里音频以 `data:audio/wav;base64,...` 内联，`asr_options.language=zh`、`enable_itn=false`。
+- 环境变量：`DASHSCOPE_API_KEY` / `DASHSCOPE_WORKSPACE_ID`（与 TTS 共用）、`ASR_MODEL`（默认 `qwen3-asr-flash`）、
+  `ASR_TIMEOUT_SECONDS`（默认 30）、`ASR_MAX_BYTES`（默认 2097152 = 2MB）。
+- 隐私：音频只在本进程内存里转成 base64 发走，**不落盘、不保留**；日志只记字节数/耗时/字数。
+- 实测延迟（服务器直连）：0.7s 音频 → 0.70s 出字；12s 音频 → 0.79s 出字（含 HTTP 往返约 0.83s）。
+- 前端：浏览器识别在 `network` / `service-not-allowed` 时自动切到服务端模式并提示；两种模式都有时，
+  输入框下方有一个小的「用服务端识别 / 用浏览器识别」切换（记忆在 localStorage `peerlink.asrMode`）。
+  服务端模式用 Web Audio 录制 16kHz 单声道 WAV（≤30s 自动停止），转写结果追加进输入框，不自动发送。
+
 ## 示例文件（自托管模板）
 
 仓库 `examples/` 下是可复制粘贴的自托管模板（不含任何真实密钥）：

@@ -123,10 +123,26 @@ class Config:
             self.audio_ttl = max(60, int(env("AUDIO_TTL_SECONDS", "604800") or "604800"))
         except ValueError:
             self.audio_ttl = 604800
+        # Server-side ASR fallback for the voice input: Qwen3-ASR-Flash over the
+        # DashScope HTTP API (reuses the same key/workspace as TTS). Audio is kept
+        # in memory only and is never written to disk.
+        self.asr_model = env("ASR_MODEL", "qwen3-asr-flash")
+        try:
+            self.asr_timeout = max(5, int(env("ASR_TIMEOUT_SECONDS", "30") or "30"))
+        except ValueError:
+            self.asr_timeout = 30
+        try:
+            self.asr_max_bytes = max(128 * 1024, int(env("ASR_MAX_BYTES", "2097152") or "2097152"))
+        except ValueError:
+            self.asr_max_bytes = 2 * 1024 * 1024
 
     @property
     def tts_enabled(self) -> bool:
         return bool(self.dashscope_key and self.dashscope_workspace and self.audio_secret)
+
+    @property
+    def asr_enabled(self) -> bool:
+        return bool(self.dashscope_key and self.dashscope_workspace)
 
 
 CFG = Config()
@@ -540,6 +556,65 @@ def tts_worker(message_id: int) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - TTS must never break the chat
         print(f"[tts] id={message_id} failed after {time.time() - started:.2f}s: {exc!r}", flush=True)
+
+
+ASR_MAX_SECONDS = 60
+
+
+def asr_endpoint() -> str:
+    return (
+        f"https://{CFG.dashscope_workspace}.cn-beijing.maas.aliyuncs.com"
+        "/compatible-mode/v1/chat/completions"
+    )
+
+
+def transcribe_wav(wav_bytes: bytes) -> tuple[str, float]:
+    """Send one WAV (<= ASR_MAX_BYTES) to Qwen3-ASR-Flash and return its text.
+
+    The audio exists only in this process: it is base64-inlined into the request
+    and dropped afterwards, nothing is written to disk.
+    """
+    if not CFG.asr_enabled:
+        raise RuntimeError("asr-not-configured")
+    if not wav_bytes or len(wav_bytes) > CFG.asr_max_bytes:
+        raise ValueError("audio-too-large")
+    started = time.time()
+    audio_uri = "data:audio/wav;base64," + base64.b64encode(wav_bytes).decode("ascii")
+    body = json.dumps(
+        {
+            "model": CFG.asr_model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{"type": "input_audio", "input_audio": {"data": audio_uri}}],
+                }
+            ],
+            "asr_options": {"language": "zh", "enable_itn": False},
+            "stream": False,
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        asr_endpoint(),
+        data=body,
+        headers={
+            "Authorization": f"Bearer {CFG.dashscope_key}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=CFG.asr_timeout) as response:
+        payload = json.loads(response.read().decode("utf-8", "replace"))
+    text = ""
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if choices:
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str):
+            text = content.strip()
+        elif isinstance(content, list):
+            text = "".join(
+                str(part.get("text") or "") for part in content if isinstance(part, dict)
+            ).strip()
+    return text, time.time() - started
 
 
 class Chat:
@@ -1046,6 +1121,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require_auth():
                 return
             path = self.path.split("?", 1)[0]
+            if path == "/api/asr":
+                self._handle_asr()
+                return
             if path == "/api/images":
                 self._handle_image_upload()
                 return
@@ -1153,6 +1231,41 @@ class Handler(BaseHTTPRequestHandler):
             return
         extra = {"Content-Disposition": f'attachment; filename="{filename}"'} if filename else None
         self._send(200, data, CONTENT_TYPES.get(suffix, "application/octet-stream"), extra)
+
+    def _handle_asr(self) -> None:
+        """Transcribe one uploaded WAV in memory (no disk, no retention)."""
+        if not CFG.asr_enabled:
+            self._json(503, {"error": "服务端语音识别未配置（缺 DASHSCOPE_API_KEY/WORKSPACE）"})
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > CFG.asr_max_bytes + 65536:
+            self._json(413, {"error": f"录音太大（上限 {CFG.asr_max_bytes // (1024 * 1024)}MB）"})
+            return
+        body = self.rfile.read(length)
+        audio = parse_multipart_file(body, self.headers.get("Content-Type", ""))
+        if not audio:
+            self._json(400, {"error": "缺少录音文件"})
+            return
+        if len(audio) < 44 or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+            self._json(415, {"error": "仅支持 WAV 录音"})
+            return
+        if len(audio) > CFG.asr_max_bytes:
+            self._json(413, {"error": f"录音太大（上限 {CFG.asr_max_bytes // (1024 * 1024)}MB）"})
+            return
+        try:
+            text, elapsed = transcribe_wav(audio)
+        except ValueError:
+            self._json(413, {"error": f"录音太大（上限 {CFG.asr_max_bytes // (1024 * 1024)}MB）"})
+            return
+        except Exception as exc:  # noqa: BLE001 - a failed ASR must not kill the page
+            print(f"[asr] failed bytes={len(audio)} {exc!r}", flush=True)
+            self._json(502, {"error": "语音识别失败，请重试"})
+            return
+        print(
+            f"[asr] ok bytes={len(audio)} elapsed={elapsed:.2f}s chars={len(text)}",
+            flush=True,
+        )
+        self._json(200, {"text": text, "elapsed": round(elapsed, 2)})
 
     def _handle_image_upload(self) -> None:
         """Accept one multipart image, strip metadata, persist and sign its URL."""
