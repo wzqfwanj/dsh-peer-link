@@ -10,10 +10,6 @@
   --muted: #b3b9c2;
   --line: #4b525c;
   --hover: #454c56;
-
-  /* clickable links inside chat bubbles */
-  --accent: #9ccfff;
-  --accent-hover: #d6ebff;
 }
 
 * {

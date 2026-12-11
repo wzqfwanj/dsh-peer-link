@@ -1403,18 +1403,22 @@ onBeforeUnmount(() => {
   background: var(--line);
 }
 
-/* Links inside a bubble: accent colour, underlined, wrapping allowed so the
-   whole visible label stays clickable even in a narrow bubble. */
+/* Links inside a bubble: same near-white as the body text with a translucent
+   white underline so they read as clickable without a second accent colour.
+   Wrapping is allowed so the whole visible label stays clickable. */
 .bubbleLink {
-  color: var(--accent, #9ccfff);
+  color: var(--fg);
   text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.55);
+  text-decoration-thickness: 1px;
   text-underline-offset: 2px;
   word-break: break-all;
 }
 
 .bubbleLink:hover,
 .bubbleLink:focus-visible {
-  color: var(--accent-hover, #d6ebff);
+  color: var(--fg);
+  text-decoration-color: rgba(255, 255, 255, 0.95);
   outline: none;
 }
 
