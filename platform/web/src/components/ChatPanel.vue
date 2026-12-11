@@ -25,6 +25,14 @@ const queue = ref([]);
 const playedIds = new Set();
 let timer = null;
 
+// ---- voice input: browser Web Speech API only (no CDN, no external ASR) ----
+const speechSupported = ref(false);
+const listening = ref(false);
+const voiceHint = ref("");
+let recognition = null;
+/** text already in the box when the current utterance started */
+let voiceBase = "";
+
 // Broadcast is disabled: the "全部" tab is shown but inert, and real peer
 // channels follow it.
 const channels = computed(() => [
@@ -446,13 +454,102 @@ async function bootstrap() {
   }, POLL_INTERVAL_MS);
 }
 
+/** Keep the composer in sync with final + interim recognition results. */
+function applyTranscript(event) {
+  let finalText = "";
+  let interimText = "";
+  for (let index = 0; index < event.results.length; index += 1) {
+    const result = event.results[index];
+    const piece = result && result[0] ? result[0].transcript : "";
+    if (result && result.isFinal) finalText += piece;
+    else interimText += piece;
+  }
+  thread.value.draft = `${voiceBase}${finalText}${interimText}`.trimStart();
+}
+
+function stopSpeech() {
+  if (!recognition) return;
+  try {
+    recognition.stop();
+  } catch {
+    // already stopped
+  }
+}
+
+function toggleSpeech() {
+  if (!recognition) return;
+  if (listening.value) {
+    stopSpeech();
+    return;
+  }
+  const target = thread.value;
+  voiceBase = target.draft.trim() ? `${target.draft.replace(/\s+$/, "")} ` : "";
+  voiceHint.value = "";
+  try {
+    recognition.start();
+  } catch {
+    // start() throws while the previous session is still closing: retry once.
+    try {
+      recognition.abort();
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
+      try {
+        recognition.start();
+      } catch {
+        voiceHint.value = "语音识别启动失败，请重试";
+      }
+    }, 150);
+  }
+}
+
+function setupSpeech() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) return; // unsupported browsers keep the button hidden
+  recognition = new Recognition();
+  recognition.lang = "zh-CN";
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.onstart = () => {
+    listening.value = true;
+    voiceHint.value = "";
+  };
+  recognition.onend = () => {
+    listening.value = false;
+  };
+  recognition.onresult = applyTranscript;
+  recognition.onerror = (event) => {
+    listening.value = false;
+    if (event.error === "aborted") return;
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      voiceHint.value = "麦克风权限被拒绝，允许后可再试";
+    } else if (event.error === "no-speech") {
+      voiceHint.value = "没有听到声音，再试一次";
+    } else if (event.error === "network") {
+      voiceHint.value = "语音识别网络异常，稍后再试";
+    } else {
+      voiceHint.value = "语音识别失败，请重试";
+    }
+  };
+  speechSupported.value = true;
+}
+
 onMounted(() => {
+  setupSpeech();
   window.addEventListener("pointerdown", unlockOnGesture, { once: true, capture: true });
   return bootstrap();
 });
 
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
+  if (recognition) {
+    try {
+      recognition.abort();
+    } catch {
+      // ignore
+    }
+  }
   window.removeEventListener("pointerdown", unlockOnGesture, { capture: true });
 });
 </script>
@@ -544,6 +641,10 @@ onBeforeUnmount(() => {
       <div v-for="n in thread.uploads" :key="`upload-${n}`" class="chip chipLoading">上传中…</div>
     </div>
 
+    <p v-if="listening || voiceHint" class="voiceHint">
+      {{ listening ? "正在听，请说中文…" : voiceHint }}
+    </p>
+
     <form class="row" @submit.prevent="send">
       <input
         v-model="thread.draft"
@@ -552,6 +653,26 @@ onBeforeUnmount(() => {
         maxlength="4000"
         :placeholder="`说点什么，只发给 ${active}`"
       />
+      <button
+        v-if="speechSupported"
+        class="micBtn"
+        :class="{ listening }"
+        type="button"
+        :title="listening ? '停止语音输入' : '语音输入'"
+        :aria-label="listening ? '停止语音输入' : '语音输入'"
+        :aria-pressed="listening ? 'true' : 'false'"
+        @click="toggleSpeech"
+      >
+        <!-- inline microphone icon: no CDN, no external asset -->
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor">
+          <path
+            d="M8 1.25a2.75 2.75 0 0 0-2.75 2.75v3.5a2.75 2.75 0 1 0 5.5 0V4A2.75 2.75 0 0 0 8 1.25Zm1.25 6.25a1.25 1.25 0 1 1-2.5 0V4a1.25 1.25 0 1 1 2.5 0v3.5Z"
+          />
+          <path
+            d="M3.5 7.25a.75.75 0 0 1 .75.75 3.75 3.75 0 0 0 7.5 0 .75.75 0 0 1 1.5 0 5.25 5.25 0 0 1-4.5 5.2v1.3h1.75a.75.75 0 0 1 0 1.5h-5a.75.75 0 0 1 0-1.5H7.25v-1.3a5.25 5.25 0 0 1-4.5-5.2.75.75 0 0 1 .75-.75Z"
+          />
+        </svg>
+      </button>
       <button
         class="btn"
         type="submit"
@@ -866,6 +987,58 @@ onBeforeUnmount(() => {
   border-left: 2px solid var(--fg);
   padding-left: 10px;
   font-size: 13px;
+}
+
+/* ---- voice input ---- */
+.micBtn {
+  flex: none;
+  width: 42px;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.micBtn:hover {
+  color: var(--fg);
+  border-color: var(--fg);
+  background: var(--hover);
+}
+
+.micBtn:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.micBtn.listening {
+  color: var(--fg);
+  border-color: var(--fg);
+  background: var(--hover);
+  animation: micPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes micPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(242, 243, 245, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(242, 243, 245, 0);
+  }
+}
+
+.voiceHint {
+  flex: none;
+  margin: 8px 4px 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 @media (max-width: 599px) {
