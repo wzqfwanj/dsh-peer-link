@@ -168,6 +168,26 @@ function linkify(body) {
   return parts;
 }
 
+/** Always open a chat link in a new tab; never replace the hub page. */
+function openExternalLink(event, href) {
+  const url = String(href || "");
+  if (!/^https?:\/\//i.test(url)) return;
+  // Modified / middle clicks keep the browser's native behaviour.
+  if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+  if (event) event.preventDefault();
+  let opened = null;
+  try {
+    opened = window.open(url, "_blank", "noopener,noreferrer");
+  } catch {
+    opened = null;
+  }
+  if (opened) return;
+  // Popup blocked (some embedded webviews always block): ask before navigating.
+  if (window.confirm(`新标签页被浏览器拦截，是否在当前页面打开？\n${url}`)) {
+    window.location.href = url;
+  }
+}
+
 function linkParts(message) {
   let parts = linkPartsCache.get(message);
   if (!parts) {
@@ -802,6 +822,7 @@ onBeforeUnmount(() => {
                   :title="part.href"
                   target="_blank"
                   rel="noopener noreferrer"
+                  @click="openExternalLink($event, part.href)"
                 >{{ part.label }}</a>
                 <span v-else>{{ part.text }}</span>
               </template>
