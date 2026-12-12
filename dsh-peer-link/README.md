@@ -4,7 +4,7 @@
 instances exchange messages as equals through a small relay. Neither machine
 needs a public address: both connect outbound and hold an HTTP long poll open.
 
-Current version: **0.5.1** · `engines.dsh`: `^0.2.3-alpha.2` · License: MIT
+Current version: **0.6.0** · `engines.dsh`: `^0.3.0-rc.1` · License: MIT
 
 ```
    Machine A (DSH + peer-link)                      Machine B (DSH + peer-link)
