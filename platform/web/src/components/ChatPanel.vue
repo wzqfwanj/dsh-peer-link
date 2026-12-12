@@ -41,6 +41,9 @@ let voiceErrors = 0;
 let lastVoiceSent = "";
 let lastVoiceSentAt = 0;
 let wakeLock = null;
+// Voice typing isolation: interim text must never overwrite what the user types.
+let voiceDirty = false; // user focused/edited the composer since the voice segment started
+let voiceAutoDraft = ""; // last value the voice interim wrote into the draft
 
 // Broadcast is disabled: the "全部" tab is shown but inert, and real peer
 // channels follow it.
@@ -497,6 +500,10 @@ async function send() {
     }
     target.draft = "";
     target.images = [];
+    if (voiceMode.value) {
+      voiceDirty = false;
+      voiceAutoDraft = "";
+    }
     await pollChannel(channel);
     scrollDown();
   } catch (failure) {
@@ -538,12 +545,31 @@ function applyVoiceTranscript(event) {
       interim += result[0].transcript;
     }
   }
-  thread.value.draft = interim;
+  // Only show interim text while the field still belongs to the voice segment.
+  // As soon as the user focuses/types, keep their own text untouched.
+  if (!voiceDirty && (thread.value.draft === voiceAutoDraft || thread.value.draft === "")) {
+    thread.value.draft = interim;
+    voiceAutoDraft = interim;
+  }
 }
 
 /** Voice-mode problems stay silent on the page; log for debugging only. */
 function voiceLog(message) {
   if (message) console.debug("[voice]", message);
+}
+
+function onVoiceUserEdit() {
+  if (!voiceMode.value) return;
+  // The user took over the composer: stop injecting interim text from now on.
+  voiceDirty = true;
+  voiceAutoDraft = "";
+}
+
+function onVoiceUserBlur() {
+  if (!voiceMode.value) return;
+  if (thread.value.draft.trim()) return;
+  voiceDirty = false;
+  voiceAutoDraft = "";
 }
 
 function queueVoiceSend(rawText) {
@@ -578,7 +604,10 @@ async function drainVoiceQueue() {
           voiceLog(`send failed: ${response.status} ${payload.error || ""}`);
           continue;
         }
-        thread.value.draft = "";
+        if (!voiceDirty) {
+          thread.value.draft = "";
+          voiceAutoDraft = "";
+        }
         await pollChannel(channel);
         scrollDown();
       } catch {
@@ -649,6 +678,8 @@ function startVoiceMode() {
   voiceRetries = 0;
   voiceSeen = new Set();
   voiceQueue.length = 0;
+  voiceDirty = thread.value.draft.trim() !== "";
+  voiceAutoDraft = "";
   recognition.continuous = true;
   recognition.interimResults = true;
   acquireWakeLock();
@@ -669,6 +700,8 @@ function stopVoiceMode() {
   voiceQueue.length = 0;
   clearTimeout(voiceRestartTimer);
   voiceSeen = new Set();
+  voiceDirty = false;
+  voiceAutoDraft = "";
   releaseWakeLock();
   if (recognition) {
     try {
@@ -876,6 +909,9 @@ onBeforeUnmount(() => {
         type="text"
         maxlength="4000"
         :placeholder="`说点什么，只发给 ${active}`"
+        @input="onVoiceUserEdit"
+        @focus="onVoiceUserEdit"
+        @blur="onVoiceUserBlur"
       />
       <button
         v-if="speechSupported"
