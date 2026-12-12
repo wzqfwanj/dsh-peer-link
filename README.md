@@ -1,5 +1,10 @@
 # dsh-peer-link（对等通信插件）
 
+<p align="center">
+  <img src="docs/screenshots/hero.png" width="720" alt="dsh-peer-link 界面示意图：深色聊天界面，顶部通道 local/laptop，消息气泡与输入框，配文「平台分发 · DSH 拆解 · 单一会话职责」">
+</p>
+<p align="center"><sub>界面示意图 · 后续如需真实截图，替换 docs/screenshots/hero.png 即可（README 无需改动）</sub></p>
+
 两台装好 **DeepSeek Harness（DSH）** 的电脑装上同一个插件，就能**平等地互相发消息**。
 **平台分发 · DSH 拆解 · 单一会话职责** —— 让多台 DSH 平等收发、分工执行。
 
